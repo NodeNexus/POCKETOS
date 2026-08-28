@@ -1,95 +1,56 @@
 #include "src/core/NotificationManager.h"
+#include "src/core/DisplayManager.h"
 #include "src/ui/Theme.h"
-#include "src/debug.h"
-#include "src/board_config.h"
-#include <string.h>
-#include <math.h>
 
-static constexpr int16_t TOAST_H      = 18;
-static constexpr int16_t TOAST_X      = 6;
-static constexpr int16_t TOAST_W      = SCREEN_WIDTH - 12;
-static constexpr int16_t TOAST_Y_SHOW = SCREEN_HEIGHT - TOAST_H - 4;
-static constexpr int16_t TOAST_Y_HIDE = SCREEN_HEIGHT + 2;
-static constexpr uint16_t SLIDE_MS    = 150;
+static constexpr uint32_t SLIDE_MS = 150;
 
 NotificationManager& NotificationManager::instance() {
     static NotificationManager inst;
     return inst;
 }
 
-void NotificationManager::init() {
-    memset(_queue, 0, sizeof(_queue));
-    _qHead = _qTail = _qCount = 0;
-    _showing = false;
-    LOG_INFO("NotificationManager: init OK");
-}
-
-void NotificationManager::push(const char* message, NotifIcon icon, uint32_t durationMs) {
-    if (_qCount >= NOTIFICATION_MAX_QUEUE) {
-        LOG_WARN("NotificationManager: queue full");
-        return;
-    }
-    Notification& n = _queue[_qTail];
-    strncpy(n.message, message, sizeof(n.message) - 1);
-    n.message[sizeof(n.message) - 1] = '\0';
-    n.icon       = icon;
+void NotificationManager::push(const char* message, uint32_t durationMs) {
+    if (_count >= NOTIFICATION_MAX_QUEUE) return;
+    Notification& n = _queue[(_head + _count) % NOTIFICATION_MAX_QUEUE];
+    strlcpy(n.message, message, sizeof(n.message));
     n.durationMs = durationMs;
-    _qTail = (_qTail + 1) % NOTIFICATION_MAX_QUEUE;
-    _qCount++;
-
-    if (!_showing) showNext();
+    if (_count++ == 0) _shownAt = millis();
 }
 
-void NotificationManager::showNext() {
-    if (!_qCount) { _showing = false; return; }
-    _showing    = true;
-    _durMs      = _queue[_qHead].durationMs;
-    _timerMs    = millis();
-    _yPos       = TOAST_Y_HIDE;
-    _slidingIn  = true;
-    _slidingOut = false;
-}
-
-void NotificationManager::update() {
-    if (!_showing) return;
-    uint32_t elapsed = millis() - _timerMs;
-
-    if (_slidingIn) {
-        float t  = min(1.0f, (float)elapsed / SLIDE_MS);
-        _yPos    = (int16_t)(TOAST_Y_HIDE + t * (TOAST_Y_SHOW - TOAST_Y_HIDE));
-        if (t >= 1.0f) { _yPos = TOAST_Y_SHOW; _slidingIn = false; }
+void NotificationManager::draw(TFT_eSPI& tft) {
+    if (!_count) return;
+    const Notification& n = _queue[_head];
+    const uint32_t age = millis() - _shownAt;
+    if (age >= n.durationMs + 2 * SLIDE_MS) {
+        _head = (_head + 1) % NOTIFICATION_MAX_QUEUE;
+        _count--;
+        _shownAt = millis();
         return;
     }
 
-    if (!_slidingOut && elapsed >= _durMs) {
-        _slidingOut = true;
-        _timerMs    = millis();
-        return;
-    }
+    // How far it has slid in: 0 is hidden, 1 is in place.
+    float in = 1;
+    if (age < SLIDE_MS) in = (float)age / SLIDE_MS;
+    else if (age > n.durationMs + SLIDE_MS) in = 1 - (float)(age - n.durationMs - SLIDE_MS) / SLIDE_MS;
+    const int16_t y = SCREEN_HEIGHT - (int16_t)(in * (H + 4));
 
-    if (_slidingOut) {
-        float t  = min(1.0f, (float)elapsed / SLIDE_MS);
-        _yPos    = (int16_t)(TOAST_Y_SHOW + t * (TOAST_Y_HIDE - TOAST_Y_SHOW));
-        if (t >= 1.0f) {
-            _slidingOut = false;
-            _showing    = false;
-            _qHead  = (_qHead + 1) % NOTIFICATION_MAX_QUEUE;
-            _qCount = (_qCount > 0) ? _qCount - 1 : 0;
-            showNext();
-        }
+    if (const uint16_t* pixels = DisplayManager::instance().pixels()) {
+        _coveredY = y;
+        for (int16_t row = 0; row < H && y + row < SCREEN_HEIGHT; row++)
+            memcpy(_covered + row * W, pixels + (y + row) * SCREEN_WIDTH + X, W * sizeof(uint16_t));
     }
-}
-
-void NotificationManager::render(TFT_eSPI& tft) {
-    if (!_showing || !_qCount) return;
 
     const ThemeColors& c = Theme::instance().colors();
-    const Notification& n = _queue[_qHead];
-
-    tft.fillRoundRect(TOAST_X, _yPos, TOAST_W, TOAST_H, 4, c.surface);
-    tft.drawRoundRect(TOAST_X, _yPos, TOAST_W, TOAST_H, 4, c.primary);
-
+    tft.fillRoundRect(X, y, W, H, 4, c.surfaceVariant);
+    tft.drawRoundRect(X, y, W, H, 4, c.primary);
     tft.setTextColor(c.text);
-    int16_t ty = _yPos + (TOAST_H - 8) / 2;
-    tft.drawString(n.message, TOAST_X + 6, ty, 1);
+    tft.drawString(n.message, (SCREEN_WIDTH - tft.textWidth(n.message, 1)) / 2, y + 5, 1);
+}
+
+void NotificationManager::restore() {
+    uint16_t* pixels = DisplayManager::instance().pixels();
+    if (_coveredY < 0 || !pixels) return;
+    for (int16_t row = 0; row < H && _coveredY + row < SCREEN_HEIGHT; row++)
+        memcpy(pixels + (_coveredY + row) * SCREEN_WIDTH + X, _covered + row * W, W * sizeof(uint16_t));
+    _coveredY = -1;
 }

@@ -1,52 +1,33 @@
 #pragma once
-// =============================================================================
-// Menu.h — Vertical scrolling list selector widget
-//
-// Renders a scrollable list of labelled items with optional right-aligned
-// value text. Highlighted row uses the theme selection colour.
-// =============================================================================
+// Menu.h: a scrolling list. Each row has a name on the left and, if wanted, a value on the right.
 
-#include <TFT_eSPI.h>
 #include <Arduino.h>
-#include "src/ui/Theme.h"
-#include "src/board_config.h"
+#include <TFT_eSPI.h>
+#include "src/apps/App.h"
 
-static constexpr uint8_t  MENU_MAX_ITEMS = 24;
-static constexpr int16_t  MENU_ROW_H     = 18;   // px per row
-
-struct MenuItem {
-    char  label[32];
-    char  value[16];
-    bool  enabled;
-};
+static constexpr uint8_t MENU_MAX_ITEMS = 33;       // 32 files and a "back" row
+static constexpr int16_t MENU_ROW_H     = 18;
 
 class Menu {
 public:
-    Menu();
+    void clear();                       // removes all rows and goes back to the top
+    void rebuild();                     // removes all rows but keeps the place in the list
+    void addItem(const String& label, const String& value = "");
 
-    void    clear();
-    bool    addItem(const char* label,
-                    const char* value   = "",
-                    bool        enabled = true);
-
-    // Navigation
-    void    selectNext();
-    void    selectPrev();
-    void    setSelected(uint8_t index);
+    // Moves the selection for UP and DOWN. Returns false for any other event.
+    bool    handle(AppEvent event);
     uint8_t getSelected() const { return _selected; }
-    uint8_t getCount()    const { return _count; }
+    void    setSelected(uint8_t index) { _selected = index; }
+    uint8_t getCount() const { return _count; }
 
-    // Render into the rectangle [x=0, y=startY, w=SCREEN_WIDTH, h=height]
-    void render(TFT_eSPI& tft, int16_t startY, int16_t height);
-
-    // Update a value string for an existing item (triggers redraw by caller)
-    void updateValue(uint8_t index, const char* value);
+    // Draws below the title bar of the app.
+    void render(TFT_eSPI& tft);
 
 private:
-    void ensureVisible(int16_t visibleRows);
+    struct Item { char label[40]; char value[14]; };
 
-    MenuItem _items[MENU_MAX_ITEMS];
-    uint8_t  _count        = 0;
-    uint8_t  _selected     = 0;
-    uint8_t  _scrollOffset = 0;
+    Item    _items[MENU_MAX_ITEMS];
+    uint8_t _count    = 0;
+    uint8_t _selected = 0;
+    uint8_t _top      = 0;              // first visible row
 };

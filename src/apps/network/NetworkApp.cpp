@@ -1,131 +1,105 @@
 #include "src/apps/network/NetworkApp.h"
-#include "src/core/SysNetworkManager.h"
+#include "src/apps/AppIcons.h"
+#include "src/apps/setup/SetupApp.h"
+#include "src/core/AppManager.h"
 #include "src/core/SettingsManager.h"
+#include "src/core/SysNetworkManager.h"
 #include "src/ui/StatusBar.h"
 #include "src/ui/Theme.h"
-#include "src/debug.h"
-#include "src/system_config.h"
+#include "src/ui/Widgets.h"
 
-void NetworkApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.drawCircle(cx, cy + 4, 2, color);
-    tft.drawArc(cx, cy + 4, 6, 6, 225, 315, color, color);
-    tft.drawArc(cx, cy + 4, 10, 10, 225, 315, color, color);
-    tft.drawArc(cx, cy + 4, 14, 14, 225, 315, color, color);
-}
+const AppInfo NetworkApp::_info = { "Network", ICON_NETWORK };
 
-const AppInfo NetworkApp::_info = { 2, "Network", NetworkApp::drawIcon };
-
-NetworkApp::NetworkApp() {}
-
-void NetworkApp::onCreate() {
-    LOG_INFO("NetworkApp: onCreate");
-}
+enum { ROW_NAME, ROW_ADDRESS, ROW_SIGNAL, ROW_SCAN, ROW_SETUP };
 
 void NetworkApp::onEnter() {
-    _needsRedraw = true;
-    rebuildMenu();
-}
-
-void NetworkApp::onExit() {
-}
-
-void NetworkApp::rebuildMenu() {
+    _page  = Page::Main;
+    _count = 0;
     _menu.clear();
-    
-    SysNetworkManager& net = SysNetworkManager::instance();
-    if (!net.isEnabled()) {
-        _menu.addItem("Wi-Fi Disabled", "");
-        _menu.addItem("Enable in Settings", "");
-    } else {
-        if (net.isConnected()) {
-            _menu.addItem("Connected:", net.getSSID().c_str());
-            _menu.addItem("IP:", net.getLocalIPStr().c_str());
-            char rssiStr[16];
-            snprintf(rssiStr, sizeof(rssiStr), "%d dBm", (int)net.getRSSI());
-            _menu.addItem("RSSI:", rssiStr);
-        } else {
-            _menu.addItem("Not connected", "");
-        }
-        _menu.addItem("Scan Networks", "");
-    }
+    buildMain();
 }
 
-void NetworkApp::update(uint32_t /*deltaMs*/) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
+void NetworkApp::buildMain() {
+    SysNetworkManager& net = SysNetworkManager::instance();
+    const String ssid = SettingsManager::instance().getWifiSSID();
+    static const char* const states[] = { "off", "waiting", "connecting", "", "setup" };
+
+    _menu.rebuild();
+    _menu.addItem(ssid.isEmpty() ? String("No network yet") : ssid, states[(int)net.getState()]);
+    _menu.addItem("IP", net.isConnected() ? net.getLocalIPStr() : String("-"));
+    _menu.addItem("Signal", net.isConnected() ? String(net.getRSSI()) + " dBm" : String("-"));
+    _menu.addItem("Look around", ">");
+    _menu.addItem("Set up by phone", ">");
+}
+
+void NetworkApp::readScan() {
+    const int found = SysNetworkManager::instance().scanResult();
+    if (found == WIFI_SCAN_RUNNING) return;
+    _scanning = false;
+    _menu.clear();
+    for (int i = 0; i < found && i < MENU_MAX_ITEMS; i++) {
+        const String name = WiFi.SSID(i);
+        _menu.addItem(name.isEmpty() ? String("(hidden)") : name, String(WiFi.RSSI(i)));
+    }
+    WiFi.scanDelete();
+}
+
+void NetworkApp::update(uint32_t deltaMs) {
+    if (_scanning) readScan();
+    _tick += deltaMs;
+    if (_tick < 1000) return;
+    _tick = 0;
+    if (_page == Page::Main) buildMain();
+    if (!SysNetworkManager::instance().isConnected()) return;
+    if (_count == SAMPLES) memmove(_signal, _signal + 1, --_count * sizeof(_signal[0]));
+    _signal[_count++] = SysNetworkManager::instance().getRSSI();
+}
+
+void NetworkApp::handleInput(AppEvent event) {
+    if (event == AppEvent::BTN_SELECT_LONG || (_page == Page::Signal && event == AppEvent::BTN_SELECT_SHORT)) {
+        _page     = Page::Main;
+        _scanning = false;
+        _menu.clear();
+        buildMain();
+        return;
+    }
+    if (_page == Page::Signal || _menu.handle(event) || event != AppEvent::BTN_SELECT_SHORT) return;
+
+    const uint8_t row = _menu.getSelected();
+    if (_page == Page::Scan || row == ROW_SCAN) {
+        if (_scanning || !SettingsManager::instance().getWifiEnabled()) { _page = Page::Scan; return; }
+        _page     = Page::Scan;
+        _scanning = true;
+        _menu.clear();
+        SysNetworkManager::instance().startScan();
+    } else if (row == ROW_SETUP) {
+        AppManager::instance().launchApp(&SetupApp::instance());
+    } else if (row == ROW_SIGNAL && SysNetworkManager::instance().isConnected()) {
+        _page = Page::Signal;
+    }
 }
 
 void NetworkApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
     const ThemeColors& c = Theme::instance().colors();
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
+    StatusBar::render(tft);
 
-    // Header bar
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-    tft.setTextColor(c.primary);
-    
-    const char* title = _scanning ? "Scanning..." : "Network";
-    int16_t tw = tft.textWidth(title, 1);
-    tft.drawString(title, (SCREEN_WIDTH - tw) / 2, STATUS_BAR_HEIGHT + 4, 1);
-    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
-
-    // Render list
-    _menu.render(tft, STATUS_BAR_HEIGHT + 19, CONTENT_HEIGHT - 19);
-}
-
-void NetworkApp::handleInput(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:
-        case AppEvent::BTN_UP_HELD:
-            _menu.selectPrev();
-            _needsRedraw = true;
-            break;
-            
-        case AppEvent::BTN_DOWN_SHORT:
-        case AppEvent::BTN_DOWN_HELD:
-            _menu.selectNext();
-            _needsRedraw = true;
-            break;
-            
-        case AppEvent::BTN_SELECT_SHORT: {
-            uint8_t sel = _menu.getSelected();
-            SysNetworkManager& net = SysNetworkManager::instance();
-            if (net.isEnabled() && sel == _menu.getCount() - 1) { // Scan button
-                _scanning = true;
-                _needsRedraw = true;
-                // Wait for render to show "Scanning..."
-                // Since this is blocking, we can't easily wait for render if we block right here, but for Phase 3 we'll just scan.
-                int n = net.scanNetworks();
-                _scanning = false;
-                _menu.clear();
-                if (n == 0) {
-                    _menu.addItem("No networks found", "");
-                } else {
-                    for (int i = 0; i < n && i < MENU_MAX_ITEMS - 1; ++i) {
-                        char rssi[16];
-                        snprintf(rssi, sizeof(rssi), "%d", WiFi.RSSI(i));
-                        _menu.addItem(WiFi.SSID(i).substring(0, 16).c_str(), rssi);
-                    }
-                }
-                _menu.addItem("Back", "");
-                _needsRedraw = true;
-            } else if (sel == _menu.getCount() - 1 && !_scanning) {
-                // If it's the "Back" button
-                rebuildMenu();
-                _needsRedraw = true;
-            }
-            break;
-        }
-            
-        case AppEvent::BTN_SELECT_LONG:
-            requestExit = true;
-            break;
-            
-        default:
-            break;
+    if (_page == Page::Signal) {
+        const int now = SysNetworkManager::instance().getRSSI();
+        Widgets::drawHeader(tft, "Signal");
+        tft.setTextColor(c.primary);
+        tft.drawString(now ? String(now) + " dBm" : String("lost"), 8, BODY_TOP + 5, 2);
+        tft.setTextColor(c.textMuted);
+        const char* words = !now ? "" : now >= -55 ? "excellent" : now >= -65 ? "good" : now >= -75 ? "weak" : "very weak";
+        tft.drawString(words, SCREEN_WIDTH - 8 - tft.textWidth(words, 1), BODY_TOP + 10, 1);
+        Widgets::drawChart(tft, 8, BODY_TOP + 26, SCREEN_WIDTH - 16, 52, _signal, _count, -95, -35, c.primary);
+        tft.setTextColor(c.textMuted);
+        Widgets::drawCentered(tft, "last minute", SCREEN_HEIGHT - 11, 1);
+        return;
     }
+
+    Widgets::drawHeader(tft, _page == Page::Scan ? "Networks" : "Network");
+    if (_page == Page::Scan && !SettingsManager::instance().getWifiEnabled()) Widgets::drawMessage(tft, "Wi-Fi is off.\nTurn it on in\nSetup > Wi-Fi", c.textMuted);
+    else if (_scanning) Widgets::drawMessage(tft, "Looking around...", c.textMuted);
+    else if (!_menu.getCount()) Widgets::drawMessage(tft, "Nothing found.\nSELECT looks again.", c.textMuted);
+    else _menu.render(tft);
 }

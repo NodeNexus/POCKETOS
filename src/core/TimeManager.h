@@ -1,10 +1,8 @@
 #pragma once
-// =============================================================================
-// TimeManager.h — System time via NTP or millis()-based uptime fallback
+// TimeManager.h: the clock.
 //
-// Phase 1: init() configures timezone; syncNTP() must be called after Wi-Fi
-// connects. If no sync, getTimeString() returns uptime-derived HH:MM.
-// =============================================================================
+// The chip has no clock that runs without power, so the time comes from the internet each time Wi-Fi
+// connects. The offset from UTC belongs to the place chosen in the setup and arrives with the weather.
 
 #include <Arduino.h>
 #include <time.h>
@@ -13,25 +11,14 @@ class TimeManager {
 public:
     static TimeManager& instance();
 
-    // Configure timezone; call in setup() before syncNTP()
-    void init(const char* timezone = "UTC0");
+    void   startSync();                             // call after Wi-Fi has connected
+    time_t now() const;                             // UTC, or 0 while the time is unknown
+    bool   isSynced() const { return now() != 0; }
+    bool   getLocal(struct tm& out) const;          // false while the time is unknown
 
-    // Attempt NTP sync — call after Wi-Fi connects (blocks briefly with delay)
-    bool syncNTP();
-
-    bool isSynced() const { return _synced; }
-
-    // Formatted time strings (fill provided buffer)
-    void getTimeString    (char* buf, size_t len);  // "14:35"
-    void getDateString    (char* buf, size_t len);  // "01 Aug"
-    void getFullDateString(char* buf, size_t len);  // "2026-08-01"
-    void getUptimeString  (char* buf, size_t len);  // "2d 4h 32m"
-
-    time_t   getEpoch()          const;
-    uint32_t uptimeSeconds()     const { return millis() / 1000; }
+    void getTimeString(char* buf, size_t len) const;   // "14:35" or "--:--"
+    void getDateString(char* buf, size_t len) const;   // "Sat 26 Dec" or ""
 
 private:
     TimeManager() = default;
-    bool   _synced   = false;
-    String _timezone = "UTC0";
 };

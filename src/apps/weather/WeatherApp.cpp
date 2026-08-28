@@ -1,130 +1,62 @@
 #include "src/apps/weather/WeatherApp.h"
+#include "src/apps/AppIcons.h"
+#include "src/apps/setup/SetupApp.h"
+#include "src/core/AppManager.h"
+#include "src/core/SettingsManager.h"
+#include "src/core/WeatherService.h"
 #include "src/ui/StatusBar.h"
+#include "src/ui/TextUtils.h"
 #include "src/ui/Theme.h"
-#include "src/debug.h"
-#include "src/core/SysNetworkManager.h"
-#include <HTTPClient.h>
+#include "src/ui/Widgets.h"
 
-void WeatherApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    // Draw a simple cloud
-    tft.fillCircle(cx - 3, cy + 2, 4, color);
-    tft.fillCircle(cx + 3, cy + 2, 4, color);
-    tft.fillCircle(cx, cy - 1, 4, color);
-    tft.fillRect(cx - 3, cy - 2, 7, 8, color);
-}
+const AppInfo WeatherApp::_info = { "Weather", ICON_WEATHER };
 
-const AppInfo WeatherApp::_info = { 6, "Weather", WeatherApp::drawIcon };
+// Runs all the time, because the clock takes its time zone from the weather service.
+void WeatherApp::background() { WeatherService::instance().update(); }
 
-WeatherApp::WeatherApp() {}
-
-void WeatherApp::onCreate() {
-    LOG_INFO("WeatherApp: onCreate");
-}
-
-void WeatherApp::onEnter() {
-    _state = WeatherState::LOADING;
-    _needsRedraw = true;
-    fetchWeather();
-}
-
-void WeatherApp::onExit() {
-}
-
-void WeatherApp::fetchWeather() {
-    if (!SysNetworkManager::instance().isConnected()) {
-        _state = WeatherState::ERROR;
-        return;
-    }
-    
-    HTTPClient http;
-    // Open-Meteo: London as default, fetching current temp, wind, and code
-    String url = "http://api.open-meteo.com/v1/forecast?latitude=51.5085&longitude=-0.1257&current_weather=true";
-    http.begin(url);
-    int httpCode = http.GET();
-    
-    if (httpCode > 0) {
-        if (httpCode == HTTP_CODE_OK) {
-            String payload = http.getString();
-            JsonDocument doc;
-            DeserializationError error = deserializeJson(doc, payload);
-            
-            if (!error) {
-                _temperature = doc["current_weather"]["temperature"];
-                _windSpeed = doc["current_weather"]["windspeed"];
-                _weatherCode = doc["current_weather"]["weathercode"];
-                _state = WeatherState::LOADED;
-            } else {
-                _state = WeatherState::ERROR;
-            }
-        } else {
-            _state = WeatherState::ERROR;
-        }
-    } else {
-        _state = WeatherState::ERROR;
-    }
-    http.end();
-    _needsRedraw = true;
-}
-
-void WeatherApp::update(uint32_t /*deltaMs*/) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
+void WeatherApp::handleInput(AppEvent event) {
+    if (event != AppEvent::BTN_SELECT_SHORT) return;
+    if (WeatherService::instance().getState() == WeatherState::NoPlace) AppManager::instance().launchApp(&SetupApp::instance());
+    else WeatherService::instance().refresh();
 }
 
 void WeatherApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
     const ThemeColors& c = Theme::instance().colors();
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
+    WeatherService& service = WeatherService::instance();
+    const WeatherState state = service.getState();
 
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-    tft.setTextColor(c.primary);
-    int16_t tw = tft.textWidth("Weather", 1);
-    tft.drawString("Weather", (SCREEN_WIDTH - tw) / 2, STATUS_BAR_HEIGHT + 4, 1);
-    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
+    StatusBar::render(tft);
+    const String place = toPlainText(SettingsManager::instance().getPlace().name.c_str());
+    Widgets::drawHeader(tft, place.isEmpty() ? "Weather" : place.c_str());
 
-    if (_state == WeatherState::LOADING) {
+    if (state == WeatherState::NoPlace) return Widgets::drawMessage(tft, "No city yet.\nPress SELECT to\nset one by phone.", c.textMuted);
+    if (state == WeatherState::Offline) return Widgets::drawMessage(tft, "Not connected\nto Wi-Fi.", c.textMuted);
+    if (state == WeatherState::Loading) return Widgets::drawMessage(tft, "Asking for\nthe weather...", c.textMuted);
+    if (state == WeatherState::Failed) return Widgets::drawMessage(tft, (String(service.getError()) + ".\n\nSELECT tries again").c_str(), c.textMuted);
+
+    const Weather& w = service.getWeather();
+    Widgets::drawWeather(tft, 27, BODY_TOP + 22, w.code, w.daylight, 2);
+    tft.setTextColor(c.text);
+    const String degrees = String(lroundf(w.temperature));
+    tft.drawString(degrees, 62, BODY_TOP + 4, 4);
+    const int16_t right = 62 + tft.textWidth(degrees, 4);
+    tft.drawCircle(right + 3, BODY_TOP + 7, 2, c.text);
+    tft.drawString("C", right + 8, BODY_TOP + 4, 2);
+    tft.setTextColor(c.textMuted);
+    tft.drawString(fitText(WeatherService::describe(w.code), SCREEN_WIDTH - 56), 56, BODY_TOP + 29, 1);
+    tft.drawString(String(w.wind, 0) + " km/h " + String(w.humidity) + "%", 56, BODY_TOP + 40, 1);
+
+    static const char* const names[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    tft.drawFastHLine(6, BODY_TOP + 52, SCREEN_WIDTH - 12, c.border);
+    for (uint8_t i = 0; i < w.dayCount; i++) {
+        const WeatherDay& day = w.days[i];
+        const int16_t cx = 22 + i * 42;
+        const char*   name = i ? names[day.weekday] : "Today";
         tft.setTextColor(c.textMuted);
-        tft.drawString("Loading...", 30, 60, 1);
-    } else if (_state == WeatherState::ERROR) {
-        tft.setTextColor(c.error);
-        tft.drawString("Failed to load.", 20, 50, 1);
-        tft.setTextColor(c.textMuted);
-        tft.drawString("Check Wi-Fi", 20, 70, 1);
-    } else if (_state == WeatherState::LOADED) {
+        tft.drawString(name, cx - tft.textWidth(name, 1) / 2, BODY_TOP + 56, 1);
+        Widgets::drawWeather(tft, cx, BODY_TOP + 76, day.code, true, 1);
+        const String range = String(day.high) + "/" + String(day.low);
         tft.setTextColor(c.text);
-        
-        char tempStr[16];
-        snprintf(tempStr, sizeof(tempStr), "%.1f C", _temperature);
-        tft.drawString("Temp:", 10, 45, 1);
-        tft.setTextColor(c.primary);
-        tft.drawString(tempStr, 50, 45, 2);
-        
-        tft.setTextColor(c.text);
-        tft.drawString("Wind:", 10, 70, 1);
-        char windStr[16];
-        snprintf(windStr, sizeof(windStr), "%.1f km/h", _windSpeed);
-        tft.drawString(windStr, 50, 70, 1);
-        
-        char codeStr[16];
-        snprintf(codeStr, sizeof(codeStr), "Code: %d", _weatherCode);
-        tft.setTextColor(c.textMuted);
-        tft.drawString(codeStr, 10, 95, 1);
-    }
-}
-
-void WeatherApp::handleInput(AppEvent e) {
-    if (e == AppEvent::BTN_SELECT_LONG) {
-        requestExit = true;
-    } else if (e == AppEvent::BTN_SELECT_SHORT) {
-        _state = WeatherState::LOADING;
-        _needsRedraw = true;
-        // The render loop will draw "Loading..." before we block.
-        // Wait, fetchWeather() blocks immediately if we call it here. Let's just call it.
-        // In a real app we'd do async, but for phase 6 this is fine.
-        fetchWeather();
+        tft.drawString(range, cx - range.length() * 3, BODY_TOP + 89, 1);
     }
 }

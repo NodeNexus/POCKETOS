@@ -1,77 +1,36 @@
 #include "src/ui/StatusBar.h"
+#include "src/board_config.h"
+#include "src/core/StorageManager.h"
+#include "src/core/SysNetworkManager.h"
+#include "src/core/TimeManager.h"
 #include "src/ui/Theme.h"
 #include "src/ui/Widgets.h"
-#include "src/core/TimeManager.h"
-#include "src/core/SysNetworkManager.h"
-#include "src/core/StorageManager.h"
-
-StatusBar& StatusBar::instance() {
-    static StatusBar inst;
-    return inst;
-}
-
-void StatusBar::init() {
-    _dirty       = true;
-    _lastUpdateMs = 0;
-}
-
-void StatusBar::update() {
-    uint32_t now = millis();
-    if (now - _lastUpdateMs < 1000) return;
-    _lastUpdateMs = now;
-
-    // Time string
-    TimeManager::instance().getTimeString(_timeStr, sizeof(_timeStr));
-
-    // Wi-Fi
-    auto& net = SysNetworkManager::instance();
-    bool  was  = _wifiConnected;
-    _wifiConnected = net.isConnected();
-    if (_wifiConnected) {
-        int32_t rssi    = net.getRSSI();
-        _wifiStrength   = (rssi >= -50) ? 4 :
-                          (rssi >= -60) ? 3 :
-                          (rssi >= -70) ? 2 :
-                          (rssi >= -80) ? 1 : 0;
-    } else {
-        _wifiStrength = 0;
-    }
-
-    // SD
-    bool sdWas = _sdPresent;
-    _sdPresent = StorageManager::instance().isAvailable();
-
-    // Mark dirty if anything changed
-    if (_wifiConnected != was || _sdPresent != sdWas) _dirty = true;
-    else _dirty = true;   // Always redraw time (seconds-based)
-}
 
 void StatusBar::render(TFT_eSPI& tft) {
-    if (!_dirty) return;
-    _dirty = false;
-
     const ThemeColors& c = Theme::instance().colors();
+    tft.fillRect(0, 0, SCREEN_WIDTH, STATUS_BAR_HEIGHT - 1, c.statusBar);
+    tft.drawFastHLine(0, STATUS_BAR_HEIGHT - 1, SCREEN_WIDTH, c.border);
 
-    // Background + bottom border
-    tft.fillRect(0, 0, SCREEN_WIDTH, HEIGHT - 1, c.statusBar);
-    tft.drawFastHLine(0, HEIGHT - 1, SCREEN_WIDTH, c.border);
-
-    // Time — left-aligned, font 1 (GLCD 6×8)
+    char time[8];
+    TimeManager::instance().getTimeString(time, sizeof(time));
     tft.setTextColor(c.statusBarText);
-    tft.drawString(_timeStr, 3, 2, 1);
+    tft.drawString(time, 3, 2, 1);
 
-    // Right-side icons (build right-to-left)
-    int16_t rx = SCREEN_WIDTH - 3;
+    // SD card: a small card, dim when there is none
+    const bool     card  = StorageManager::instance().isAvailable();
+    const uint16_t color = card ? c.success : c.textDisabled;
+    const int16_t  x     = SCREEN_WIDTH - 10;
+    tft.drawFastHLine(x + 2, 1, 5, color);
+    tft.drawLine(x, 3, x + 2, 1, color);
+    tft.drawFastVLine(x, 3, 6, color);
+    tft.drawFastVLine(x + 6, 1, 8, color);
+    tft.drawFastHLine(x, 9, 7, color);
+    if (card) tft.fillRect(x + 2, 5, 3, 3, color);
 
-    // SD icon (8×10 → fits in 12 px wide slot)
-    rx -= 11;
-    Widgets::drawSDIcon(tft, rx, 1,
-                        _sdPresent,
-                        _sdPresent ? c.success : c.textDisabled);
-
-    // Wi-Fi icon (~14 wide; use drawArc-based icon centred)
-    rx -= 15;
-    Widgets::drawWifiIcon(tft, rx + 7, -2,
-                          _wifiConnected, _wifiStrength,
-                          _wifiConnected ? c.primary : c.textDisabled);
+    // Wi-Fi: nothing while it is off, blinking bars while it connects
+    const WifiState state = SysNetworkManager::instance().getState();
+    if (state == WifiState::Off) return;
+    uint8_t bars = SysNetworkManager::instance().getBars();
+    if (state == WifiState::Connecting) bars = millis() / 300 % 5;
+    Widgets::drawSignalBars(tft, SCREEN_WIDTH - 28, 1, bars, c.primary, c.textDisabled);
 }

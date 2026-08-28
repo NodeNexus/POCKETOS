@@ -1,102 +1,73 @@
 #pragma once
-// =============================================================================
-// SettingsManager.h — Persistent user settings via ESP32 NVS (Preferences)
+// SettingsManager.h: what PocketOS remembers without power.
 //
-// All settings have safe defaults. Loaded once at boot; saved explicitly
-// (never every frame). Use save() to commit pending changes.
-// NVS key names must be ≤15 characters.
-// =============================================================================
+// The values live in the chip's flash (Preferences). They are read once at the start and written by
+// save(), which does nothing when nothing changed. The Wi-Fi password is stored as plain text, as
+// most small devices do: whoever holds the board can read it.
 
 #include <Arduino.h>
 #include <Preferences.h>
 #include "src/ui/Theme.h"
+#include "src/system_config.h"
 
-// ---------------------------------------------------------------------------
-// Compile-time defaults (also used after factory reset)
-// ---------------------------------------------------------------------------
-namespace SettingsDefaults {
-    constexpr uint8_t  BRIGHTNESS      = 180;
-    constexpr uint8_t  ROTATION        = 0;
-    constexpr ThemeId  THEME           = ThemeId::DARK;
-    constexpr bool     WIFI_ENABLED    = false;
-    constexpr uint32_t SLEEP_TIMEOUT   = 60000;   // ms
-    constexpr bool     ANIMATIONS      = true;
-    constexpr bool     FIRST_BOOT      = true;
-}
+struct Place {
+    String  name;                       // as typed, or as the weather service spells it
+    float   latitude  = 0;
+    float   longitude = 0;
+    bool    located   = false;          // latitude and longitude are known
+    int32_t utcOffset = 0;              // seconds east of UTC, sets the clock
+};
 
 class SettingsManager {
 public:
     static SettingsManager& instance();
 
-    bool init();      // Load from NVS; returns true always (uses defaults on failure)
-    void save();      // Write dirty settings to NVS; no-op if nothing changed
+    void init();
+    void save();
     void resetToDefaults();
 
-    // -----------------------------------------------------------------------
-    // Display
-    // -----------------------------------------------------------------------
-    uint8_t getBrightness()    const { return _brightness; }
-    void    setBrightness(uint8_t v);
+    uint8_t getBrightness() const { return _brightness; }
+    void    setBrightness(uint8_t v) { change(_brightness, v); }
 
-    uint8_t getRotation()      const { return _rotation; }
-    void    setRotation(uint8_t v);
+    uint8_t getRotation() const { return _rotation; }
+    void    setRotation(uint8_t v) { change(_rotation, v); }
 
-    bool    getAnimations()    const { return _animations; }
-    void    setAnimations(bool v);
+    ThemeId getTheme() const { return _theme; }
+    void    setTheme(ThemeId v) { change(_theme, v); }
 
-    // -----------------------------------------------------------------------
-    // Theme
-    // -----------------------------------------------------------------------
-    ThemeId getTheme()         const { return _theme; }
-    void    setTheme(ThemeId id);
+    uint32_t getSleepTimeout() const { return _sleepTimeout; }      // ms, 0 means never
+    void     setSleepTimeout(uint32_t v) { change(_sleepTimeout, v); }
 
-    // -----------------------------------------------------------------------
-    // Wi-Fi
-    // -----------------------------------------------------------------------
-    bool    getWifiEnabled()   const { return _wifiEnabled; }
-    void    setWifiEnabled(bool v);
+    bool   getWifiEnabled() const { return _wifiEnabled; }
+    void   setWifiEnabled(bool v) { change(_wifiEnabled, v); }
+    String getWifiSSID() const { return _wifiSSID; }
+    String getWifiPassword() const { return _wifiPassword; }
+    void   setWifiCredentials(const String& ssid, const String& password);
 
-    // Credentials: never printed. Use LOG_SENSITIVE() around any debug output.
-    String  getWifiSSID()      const { return _wifiSSID; }
-    String  getWifiPassword()  const { return _wifiPassword; }
-    void    setWifiCredentials(const String& ssid, const String& password);
+    const Place& getPlace() const { return _place; }
+    void         setPlace(const Place& place);
 
-    // -----------------------------------------------------------------------
-    // Power
-    // -----------------------------------------------------------------------
-    uint32_t getSleepTimeout() const { return _sleepTimeout; }
-    void     setSleepTimeout(uint32_t ms);
-
-    // -----------------------------------------------------------------------
-    // System
-    // -----------------------------------------------------------------------
-    bool    isFirstBoot()      const { return _firstBoot; }
-    void    clearFirstBoot();
-
-    String  getDeviceName()    const { return _deviceName; }
-    void    setDeviceName(const String& name);
-
-    String  getTimezone()      const { return _timezone; }
-    void    setTimezone(const String& tz);
-
-    bool    isDirty()          const { return _dirty; }
+    String getMonitorAddress() const { return _monitor; }           // for example 192.168.1.50:5000
+    void   setMonitorAddress(const String& v) { change(_monitor, v); }
 
 private:
     SettingsManager() = default;
-    void loadFromNVS();
+    void load();
+    template <typename T> void change(T& field, const T& value) {
+        if (field == value) return;
+        field  = value;
+        _dirty = true;
+    }
 
     Preferences _prefs;
-
-    uint8_t  _brightness    = SettingsDefaults::BRIGHTNESS;
-    uint8_t  _rotation      = SettingsDefaults::ROTATION;
-    ThemeId  _theme         = SettingsDefaults::THEME;
-    bool     _wifiEnabled   = SettingsDefaults::WIFI_ENABLED;
-    String   _wifiSSID;
-    String   _wifiPassword;
-    uint32_t _sleepTimeout  = SettingsDefaults::SLEEP_TIMEOUT;
-    bool     _animations    = SettingsDefaults::ANIMATIONS;
-    bool     _firstBoot     = SettingsDefaults::FIRST_BOOT;
-    String   _deviceName    = "PocketOS";
-    String   _timezone      = "UTC0";
-    bool     _dirty         = false;
+    uint8_t     _brightness;
+    uint8_t     _rotation;
+    ThemeId     _theme;
+    uint32_t    _sleepTimeout;
+    bool        _wifiEnabled;
+    String      _wifiSSID;
+    String      _wifiPassword;
+    Place       _place;
+    String      _monitor;
+    bool        _dirty = false;
 };

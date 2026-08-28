@@ -1,65 +1,35 @@
 #pragma once
-// =============================================================================
-// SettingsApp.h — System settings application (Phase 1)
-//
-// Screens: Main → Display → Theme → Wi-Fi (stub) → Storage → About
-// Uses the Menu widget for all list navigation.
-// =============================================================================
+// SettingsApp.h: screen, colours, Wi-Fi, SD card and facts about the board. Changes are saved when a
+// page is left.
 
 #include "src/apps/App.h"
+#include "src/ui/Dialog.h"
 #include "src/ui/Menu.h"
-#include "src/ui/Theme.h"
-#include "src/board_config.h"
-
-enum class SettingsScreen : uint8_t {
-    MAIN = 0,
-    DISPLAY_MENU,
-    THEME_SELECT,
-    WIFI,
-    STORAGE,
-    ABOUT
-};
 
 class SettingsApp : public App {
 public:
-    SettingsApp();
-
-    const AppInfo& getInfo()             const override { return _info; }
-    void           onCreate()                  override;
-    void           onEnter()                   override;
-    void           update(uint32_t deltaMs)    override;
-    void           render(TFT_eSPI& tft)       override;
-    void           handleInput(AppEvent event) override;
-    void           onExit()                    override;
-
-    // Static icon drawing function for the Launcher
-    static void drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color);
+    const AppInfo& getInfo() const override { return _info; }
+    void onEnter() override;
+    void onExit() override;
+    void update(uint32_t deltaMs) override;
+    void render(TFT_eSPI& tft) override;
+    void handleInput(AppEvent event) override;
+    bool handlesBack() const override { return _page != Page::Main || _dialog.isOpen(); }
 
 private:
-    // Menu builders
-    void buildMain();
-    void buildDisplay();
-    void buildTheme();
-    void buildWifi();
-    void buildStorage();
+    enum class Page : uint8_t { Main, Screen, Colours, Wifi, Storage, About };
 
-    // Screen renderers
-    void renderHeader(TFT_eSPI& tft, const char* title);
-    void renderAbout (TFT_eSPI& tft);
+    void open(Page page);
+    void build();                       // fills the list of the current page
+    void select(uint8_t row);
+    void confirmed();                   // the answer to the dialog was yes
+    void drawAbout(TFT_eSPI& tft);
 
-    // Input handlers per screen
-    void handleMain    (AppEvent e);
-    void handleDisplay (AppEvent e);
-    void handleTheme   (AppEvent e);
-    void handleWifi    (AppEvent e);
-    void handleStorage (AppEvent e);
-    void handleAbout   (AppEvent e);
-
-    void applyAndSave();
-
-    Menu           _menu;
-    SettingsScreen _screen      = SettingsScreen::MAIN;
-    bool           _needsRedraw = true;
-
+    Page     _page = Page::Main;
+    Page     _returnTo = Page::Main;    // where to go on after the setup by phone
+    uint8_t  _mainRow = 0;              // to come back to the same row
+    Menu     _menu;
+    Dialog   _dialog;
+    uint32_t _tick = 0;
     static const AppInfo _info;
 };

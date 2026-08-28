@@ -6,17 +6,11 @@ labels: 'enhancement'
 assignees: ''
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is.
+**What would you like PocketOS to do?**
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
 
-**Target Component**
-- [ ] Core / OS Services
-- [ ] UI / Launcher
-- [ ] New Application / App Class
-- [ ] Hardware Driver / Peripherals
+**What would you use it for?**
 
-**Additional context**
-Add any other context, mockups, or hardware pinouts here.
+
+**Does it need extra parts?** If so, which ones and on which pins?
+

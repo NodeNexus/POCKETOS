@@ -1,7 +1,7 @@
 #include "src/core/AppManager.h"
+#include "src/core/DisplayManager.h"
 #include "src/core/InputManager.h"
 #include "src/debug.h"
-#include <string.h>
 
 AppManager& AppManager::instance() {
     static AppManager inst;
@@ -9,97 +9,57 @@ AppManager& AppManager::instance() {
 }
 
 void AppManager::init(App* launcher) {
-    memset(_stack, 0, sizeof(_stack));
-    _stackDepth   = 1;
-    _stack[0]     = launcher;
-    launcher->onCreate();
+    _stack[0] = launcher;
+    _depth    = 1;
     launcher->onEnter();
-    LOG_INFO("AppManager: init with launcher '%s'", launcher->getInfo().name);
 }
 
 void AppManager::update(uint32_t deltaMs) {
-    App* app = currentApp();
-    if (!app) return;
-
     InputManager& input = InputManager::instance();
 
-    // Drain the event queue
     while (input.hasEvent()) {
-        AppEvent evt = input.popEvent();
+        App*     app   = currentApp();
+        AppEvent event = input.popEvent();
 
-        // System-level back/home — only when not already at launcher
-        if (_stackDepth > 1) {
-            if (evt == AppEvent::BTN_SELECT_LONG) {
-                exitCurrentApp();
-                return;
-            }
-            if (evt == AppEvent::BTN_SELECT_VERY_LONG) {
-                goHome();
-                return;
-            }
-        }
+        if (_depth > 1 && event == AppEvent::BTN_SELECT_VERY_LONG) { goHome(); break; }
+        if (_depth > 1 && event == AppEvent::BTN_SELECT_LONG && !app->handlesBack()) { exitCurrentApp(); break; }
 
-        app->handleInput(evt);
+        app->handleInput(event);
+        if (currentApp() != app) break;                 // the press opened another app
+        if (app->requestExit) { exitCurrentApp(); break; }
     }
 
+    App* app = currentApp();
     app->update(deltaMs);
-    processFlags(app);
-}
-
-void AppManager::processFlags(App* app) {
-    if (app->requestHome) {
-        app->requestHome = false;
-        goHome();
-        return;
-    }
-    if (app->requestExit) {
-        app->requestExit = false;
-        exitCurrentApp();
-    }
+    if (app->requestExit) exitCurrentApp();
 }
 
 void AppManager::launchApp(App* app) {
-    if (!app) return;
-    if (_stackDepth >= APP_STACK_MAX_DEPTH) {
-        LOG_WARN("AppManager: stack full — cannot launch '%s'", app->getInfo().name);
-        return;
-    }
-    App* prev = currentApp();
-    if (prev) prev->onExit();
-
-    app->onCreate();
-    _stack[_stackDepth++] = app;
+    if (!app || _depth >= APP_STACK_MAX_DEPTH) return;
+    if (currentApp()) currentApp()->onExit();
+    _stack[_depth++] = app;
+    app->requestExit = false;
     app->onEnter();
-
     InputManager::instance().clearEvents();
-    LOG_INFO("AppManager: launched '%s' (depth=%d)", app->getInfo().name, _stackDepth);
+    DisplayManager::instance().slide(+1);
+    LOG_INFO("Opened %s", app->getInfo().name);
 }
 
 void AppManager::exitCurrentApp() {
-    if (_stackDepth <= 1) return;
-
-    App* dying = currentApp();
-    dying->onExit();
-    _stackDepth--;
-
-    App* prev = currentApp();
-    if (prev) prev->onEnter();
-
+    if (_depth <= 1) return;
+    currentApp()->requestExit = false;
+    currentApp()->onExit();
+    _depth--;
+    currentApp()->onEnter();
     InputManager::instance().clearEvents();
-    LOG_INFO("AppManager: exited to '%s' (depth=%d)",
-             prev ? prev->getInfo().name : "none", _stackDepth);
+    DisplayManager::instance().slide(-1);
 }
 
 void AppManager::goHome() {
-    while (_stackDepth > 1) {
-        currentApp()->onExit();
-        _stackDepth--;
-    }
-    if (currentApp()) currentApp()->onEnter();
+    if (_depth <= 1) return;
+    currentApp()->onExit();
+    _depth = 1;
+    currentApp()->onEnter();
     InputManager::instance().clearEvents();
-    LOG_INFO("AppManager: → home (depth=%d)", _stackDepth);
-}
-
-App* AppManager::currentApp() const {
-    return (_stackDepth > 0) ? _stack[_stackDepth - 1] : nullptr;
+    DisplayManager::instance().slide(-1);
 }

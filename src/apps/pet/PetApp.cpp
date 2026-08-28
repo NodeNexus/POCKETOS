@@ -1,172 +1,156 @@
 #include "src/apps/pet/PetApp.h"
+#include "src/apps/AppIcons.h"
+#include "src/core/StorageManager.h"
+#include "src/core/TimeManager.h"
+#include "src/system_config.h"
 #include "src/ui/StatusBar.h"
 #include "src/ui/Theme.h"
-#include "src/debug.h"
-#include "src/core/StorageManager.h"
+#include "src/ui/Widgets.h"
 #include <ArduinoJson.h>
+#include <Preferences.h>
 
-void PetApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.fillCircle(cx, cy + 2, 6, color);
-    const ThemeColors& c = Theme::instance().colors();
-    tft.fillCircle(cx - 2, cy + 1, 1, c.background);
-    tft.fillCircle(cx + 2, cy + 1, 1, c.background);
-    tft.drawFastHLine(cx - 1, cy + 4, 3, c.background);
-}
+static constexpr uint32_t AGE_MS       = 10000;     // one point less every 10 s while you watch
+static constexpr int      AWAY_SECONDS = 600;       // and every 10 min while you are away
+static constexpr uint32_t ACTION_MS    = 1800;
+static const char* const  SAVE_FILE    = SD_SAVES_DIR "/pet.json";
+static const char* const  ACTIONS[]    = { "Feed", "Play", "Sleep" };
 
-const AppInfo PetApp::_info = { 7, "Pet", PetApp::drawIcon };
-
-PetApp::PetApp() {}
-
-void PetApp::onCreate() {
-    LOG_INFO("PetApp: onCreate");
-}
+const AppInfo PetApp::_info = { "Pet", ICON_PET };
 
 void PetApp::onEnter() {
-    _needsRedraw = true;
-    _selectedAction = 0;
-    loadState();
+    _action  = 0;
+    _playing = -1;
+    load();
 }
 
-void PetApp::onExit() {
-    saveState();
-}
-
-void PetApp::loadState() {
-    String payload;
-    if (StorageManager::instance().readFile("/PocketOS/saves/pet.json", payload)) {
-        JsonDocument doc;
-        if (!deserializeJson(doc, payload)) {
-            _hunger = doc["hunger"] | 50;
-            _happiness = doc["happiness"] | 50;
-            _sleep = doc["sleep"] | 50;
-        }
+void PetApp::load() {
+    String text;
+    if (!StorageManager::instance().readFile(SAVE_FILE, text)) {
+        Preferences store;
+        store.begin("pet", false);
+        text = store.getString("state", "");
+        store.end();
     }
+    JsonDocument doc;
+    if (text.isEmpty() || deserializeJson(doc, text)) return;
+    _food = constrain(doc["hunger"] | 60, 0, 100);      // the names of the first version of the file
+    _fun  = constrain(doc["happiness"] | 60, 0, 100);
+    _rest = constrain(doc["sleep"] | 60, 0, 100);
+
+    const int64_t seen = doc["seen"] | (int64_t)0, now = TimeManager::instance().now();
+    if (seen && now > seen) age(min<int64_t>((now - seen) / AWAY_SECONDS, 50));
 }
 
-void PetApp::saveState() {
+void PetApp::save() {
     JsonDocument doc;
-    doc["hunger"] = _hunger;
-    doc["happiness"] = _happiness;
-    doc["sleep"] = _sleep;
-    
-    String payload;
-    serializeJson(doc, payload);
-    StorageManager::instance().writeFile("/PocketOS/saves/pet.json", payload.c_str(), false);
+    doc["hunger"]    = _food;
+    doc["happiness"] = _fun;
+    doc["sleep"]     = _rest;
+    doc["seen"]      = (int64_t)TimeManager::instance().now();
+    String text;
+    serializeJson(doc, text);
+    if (StorageManager::instance().writeFile(SAVE_FILE, text)) return;
+    Preferences store;
+    store.begin("pet", false);
+    store.putString("state", text);
+    store.end();
+}
+
+void PetApp::age(int points) {
+    _food = max(0, _food - points);
+    _fun  = max(0, _fun - points);
+    _rest = max(0, _rest - points);
 }
 
 void PetApp::update(uint32_t deltaMs) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
-    
-    _lastUpdateMs += deltaMs;
-    // Degrade stats slowly over time (simulate every 10 seconds while app is open)
-    if (_lastUpdateMs > 10000) {
-        _lastUpdateMs = 0;
-        if (_hunger > 0) _hunger--;
-        if (_happiness > 0) _happiness--;
-        if (_sleep > 0) _sleep--;
-        _needsRedraw = true;
+    _ageTimer += deltaMs;
+    if (_ageTimer >= AGE_MS) { _ageTimer = 0; age(1); }
+    if (_playing >= 0 && millis() - _actionAt > ACTION_MS) _playing = -1;
+}
+
+void PetApp::handleInput(AppEvent event) {
+    if (isUp(event)) _action = (_action + 2) % 3;
+    else if (isDown(event)) _action = (_action + 1) % 3;
+    else if (event == AppEvent::BTN_SELECT_SHORT && _playing < 0) {
+        if (_action == 0) {
+            _food = min(100, _food + 20);
+        } else if (_action == 1) {
+            _fun  = min(100, _fun + 20);
+            _food = max(0, _food - 10);
+            _rest = max(0, _rest - 10);
+        } else {
+            _rest = 100;
+            _food = max(0, _food - 20);
+        }
+        _playing  = _action;
+        _actionAt = millis();
+        save();
     }
 }
 
-void PetApp::renderPet(TFT_eSPI& tft) {
+void PetApp::drawPet(TFT_eSPI& tft) {
     const ThemeColors& c = Theme::instance().colors();
-    int cx = SCREEN_WIDTH / 2;
-    int cy = 60;
-    
-    // Draw blob body
-    tft.fillCircle(cx, cy, 20, c.primary);
-    
-    // Draw eyes based on stats
-    uint16_t eyeColor = c.background;
-    if (_sleep < 20) {
-        // Sleepy eyes
-        tft.drawFastHLine(cx - 8, cy - 2, 6, eyeColor);
-        tft.drawFastHLine(cx + 2, cy - 2, 6, eyeColor);
-    } else {
-        // Normal eyes
-        tft.fillCircle(cx - 6, cy - 2, 3, eyeColor);
-        tft.fillCircle(cx + 6, cy - 2, 3, eyeColor);
+    const uint32_t t = millis();
+    const bool asleep = _playing == 2;
+    const int  hop    = _playing == 1 ? abs((int)(t / 25 % 24) - 12) : 0;
+    const int  breath = asleep ? 0 : t / 500 % 2;
+    const int  cx = 64, cy = 45 - hop, r = 17;
+
+    tft.fillEllipse(cx, 65, 15 - hop / 2, 2, c.surfaceVariant);                 // shadow
+    tft.fillTriangle(cx - 15, cy - 8, cx - 11, cy - 23, cx - 3, cy - 15, c.primary);    // ears
+    tft.fillTriangle(cx + 15, cy - 8, cx + 11, cy - 23, cx + 3, cy - 15, c.primary);
+    tft.fillEllipse(cx, cy + breath, r + 1, r - breath, c.primary);
+
+    const uint16_t ink = c.background;
+    const bool closed = asleep || _rest < 20 || t % 3700 < 130;                 // tired, or a blink
+    for (int side = -1; side <= 1; side += 2) {
+        if (closed) tft.fillRect(cx + side * 7 - 3, cy - 3, 6, 2, ink);
+        else {
+            tft.fillCircle(cx + side * 7, cy - 3, 3, ink);
+            tft.drawPixel(cx + side * 7 + 1, cy - 4, c.text);
+        }
     }
-    
-    // Draw mouth based on happiness
-    if (_happiness > 60) {
-        // Happy smile (V shape)
-        tft.drawLine(cx - 4, cy + 4, cx, cy + 8, eyeColor);
-        tft.drawLine(cx, cy + 8, cx + 4, cy + 4, eyeColor);
-    } else if (_happiness < 30) {
-        // Sad frown (inverted V)
-        tft.drawLine(cx - 4, cy + 8, cx, cy + 4, eyeColor);
-        tft.drawLine(cx, cy + 4, cx + 4, cy + 8, eyeColor);
+    if (_playing == 0) {                                                        // chewing
+        tft.fillCircle(cx, cy + 7, t / 200 % 2 ? 3 : 1, ink);
+        tft.fillCircle(cx + 24 - min(20, (int)(t - _actionAt) / 40), cy + 7, 3, c.warning);
+    } else if (_fun >= 40 && _food >= 20) {
+        for (int i = 0; i < 2; i++) tft.drawLine(cx - 4, cy + 5 + i, cx, cy + 8 + i, ink), tft.drawLine(cx, cy + 8 + i, cx + 4, cy + 5 + i, ink);
     } else {
-        // Neutral line
-        tft.drawFastHLine(cx - 4, cy + 6, 8, eyeColor);
+        for (int i = 0; i < 2; i++) tft.drawLine(cx - 4, cy + 9 + i, cx, cy + 6 + i, ink), tft.drawLine(cx, cy + 6 + i, cx + 4, cy + 9 + i, ink);
+    }
+    if (asleep) {
+        tft.setTextColor(c.textMuted);
+        tft.drawString("z", cx + 20, cy - 10 - t / 300 % 3, 1);
+        tft.drawString("Z", cx + 27, cy - 20 - t / 300 % 3, 1);
     }
 }
 
 void PetApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
     const ThemeColors& c = Theme::instance().colors();
+    StatusBar::render(tft);
     tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
+    drawPet(tft);
 
-    renderPet(tft);
-    
-    // Draw stats
-    tft.setTextColor(c.text);
-    char buf[32];
-    snprintf(buf, sizeof(buf), "H:%d J:%d S:%d", _hunger, _happiness, _sleep);
-    int16_t tw = tft.textWidth(buf, 1);
-    tft.drawString(buf, (SCREEN_WIDTH - tw) / 2, 90, 1);
-    
-    // Draw Action Menu
-    const char* actions[] = {"Feed", "Play", "Sleep"};
-    int actionW = SCREEN_WIDTH / 3;
-    for (int i = 0; i < 3; i++) {
-        if (i == _selectedAction) {
-            tft.fillRect(i * actionW, 110, actionW, 18, c.primary);
-            tft.setTextColor(c.background);
-        } else {
-            tft.fillRect(i * actionW, 110, actionW, 18, c.surface);
-            tft.setTextColor(c.text);
-        }
-        int16_t aw = tft.textWidth(actions[i], 1);
-        tft.drawString(actions[i], i * actionW + (actionW - aw) / 2, 115, 1);
+    const char* mood = _food < 20 ? "I am hungry" : _rest < 20 ? "I am tired" : _fun < 20 ? "I am bored" : nullptr;
+    if (mood && _playing < 0) {
+        tft.setTextColor(c.warning);
+        Widgets::drawCentered(tft, mood, 14, 1);
     }
-}
 
-void PetApp::handleInput(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:
-        case AppEvent::BTN_UP_HELD:
-            _selectedAction = (_selectedAction + 2) % 3; // equivalent to -1 mod 3
-            _needsRedraw = true;
-            break;
-        case AppEvent::BTN_DOWN_SHORT:
-        case AppEvent::BTN_DOWN_HELD:
-            _selectedAction = (_selectedAction + 1) % 3;
-            _needsRedraw = true;
-            break;
-        case AppEvent::BTN_SELECT_SHORT:
-            if (_selectedAction == 0) {
-                _hunger = min(100, _hunger + 20);
-            } else if (_selectedAction == 1) {
-                _happiness = min(100, _happiness + 20);
-                _hunger = max(0, _hunger - 10);
-                _sleep = max(0, _sleep - 10);
-            } else if (_selectedAction == 2) {
-                _sleep = 100;
-                _hunger = max(0, _hunger - 20);
-            }
-            saveState();
-            _needsRedraw = true;
-            break;
-        case AppEvent::BTN_SELECT_LONG:
-            requestExit = true;
-            break;
-        default: break;
+    const char* labels[] = { "Food", "Fun", "Rest" };
+    const int   values[] = { _food, _fun, _rest };
+    for (int i = 0; i < 3; i++) {
+        const int16_t y = 73 + i * 11;
+        tft.setTextColor(c.textMuted);
+        tft.drawString(labels[i], 8, y, 1);
+        Widgets::drawBar(tft, 38, y + 1, 82, 6, values[i], values[i] < 20 ? c.error : values[i] < 40 ? c.warning : c.success);
+    }
+    for (int i = 0; i < 3; i++) {
+        const int16_t x = 2 + i * 42;
+        const bool chosen = i == _action;
+        tft.fillRoundRect(x, 109, 40, 17, 3, chosen ? c.selection : c.surface);
+        tft.drawRoundRect(x, 109, 40, 17, 3, chosen ? c.selectionBorder : c.border);
+        tft.setTextColor(chosen ? c.text : c.textMuted);
+        tft.drawString(ACTIONS[i], x + (40 - tft.textWidth(ACTIONS[i], 1)) / 2, 114, 1);
     }
 }

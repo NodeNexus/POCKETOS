@@ -1,95 +1,70 @@
-# PocketOS Wiring Guide
+# Wiring
 
-> ⚠️ **All GPIO numbers marked "TODO: VERIFY" must be confirmed against your actual wiring before flashing.**
+The pins are set in two files. Change them there if you wire it differently.
 
----
+| File | What is in it |
+|---|---|
+| [tft_setup.h](../tft_setup.h) | display and the shared SPI wires |
+| [src/board_config.h](../src/board_config.h) | buttons, backlight, CS of the SD card |
 
-## TFT Display — ST7735S 128×128
+`test_display/` has its own copy of `tft_setup.h`, because the display library looks for it next to the sketch. The tests fail when the two copies differ.
 
-TFT pins are defined as **TFT_eSPI build flags** in `platformio.ini`.  
-Edit those values to match your wiring.
+## Display
 
-| Signal | ESP32-S3-Zero GPIO | Notes |
-|--------|-------------------|-------|
-| MOSI (SDA) | **11** | Shared SPI bus |
-| SCK (SCL)  | **12** | Shared SPI bus |
-| CS         | **10** | TFT chip select |
-| DC (RS)    | **8**  | Data/Command |
-| RST        | **9**  | Reset (or tie to 3.3V + software reset) |
-| BL         | **7**  | Backlight PWM via LEDC |
-| VCC        | 3.3V  | |
-| GND        | GND   | |
+1.44", 128 × 128, ST7735S. The names on the boards vary.
 
-> **To change TFT pins**: edit the `-DTFT_MOSI=xx` etc. lines in `platformio.ini`.
+| Display | ESP32-S3-Zero |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SCL, SCK or CLK | 12 |
+| SDA, DIN or MOSI | 11 |
+| RES or RST | 8 |
+| DC, A0 or RS | 9 |
+| CS | 10 |
+| BL, BLK or LED | 7 |
 
----
+PocketOS dims the backlight on pin 7. If you do not need that, connect it to 3V3.
 
-## SD Card Module
+## SD card
 
-SD pins are defined in `include/board_config.h`.
+| SD module | ESP32-S3-Zero |
+|---|---|
+| VCC | 5V for a module with a voltage regulator, 3V3 for one without |
+| GND | GND |
+| SCK or CLK | 12, together with the display |
+| MOSI or DI | 11, together with the display |
+| MISO or DO | 13 |
+| CS | 6 |
 
-| Signal | ESP32-S3-Zero GPIO | Notes |
-|--------|-------------------|-------|
-| MOSI   | **11** | Shared with TFT |
-| SCK    | **12** | Shared with TFT |
-| MISO   | **13** | SD only (TFT is write-only) |
-| CS     | **6**  | SD chip select — `PIN_SD_CS` |
-| VCC    | 3.3V  | |
-| GND    | GND   | |
+The regulator is a small black part with three legs on one side and a wide tab on the other. With only 3.3 V in front of it, too little is left for the card.
 
-> `PIN_SD_CS` in `board_config.h` must match your wiring.
-
----
+Format the card as FAT32. Cards above 32 GB often come as exFAT, which the board cannot read.
 
 ## Buttons
 
-All buttons connect their GPIO to **GND** when pressed.  
-The MCU uses `INPUT_PULLUP` — no external resistors required.
+Each button connects its pin to GND while it is pressed. Resistors are not needed.
 
-| Button | ESP32-S3-Zero GPIO | `board_config.h` define |
-|--------|-------------------|------------------------|
-| UP     | **1** | `PIN_BUTTON_UP` |
-| SELECT | **2** | `PIN_BUTTON_SELECT` |
-| DOWN   | **3** | `PIN_BUTTON_DOWN` |
+| Button | ESP32-S3-Zero |
+|---|---|
+| UP | 1 |
+| SELECT | 2 |
+| DOWN | 3 |
 
----
+## Other pins
 
-## Future Hardware Pinouts (Reserved)
+Pins 19 and 20 are the USB port, 26 to 32 belong to the flash chip, and 33 to 37 to the extra memory of some modules. Pin 0 is the BOOT button and pin 21 the coloured LED. Pins 4 and 5 are free for your own additions.
 
-These are placeholders. Connect hardware and update `board_config.h`.
+## When something is wrong
 
-| Hardware | Signal | Suggested GPIO |
-|----------|--------|---------------|
-| Battery ADC | Voltage divider | 4 |
-| I2S DAC BCLK | — | 5 |
-| I2S DAC LRCK | — | 6 (may conflict with SD_CS) |
-| I2S DAC DATA | — | 14 |
-| I2C SDA (sensors) | — | 15 |
-| I2C SCL (sensors) | — | 16 |
+Upload `test_display/test_display.ino` first. It should show a white frame along all four edges, a red, a green and a blue square, and the size of the SD card. The name of a button lights up while you press it.
 
----
-
-## Power
-
-- Supply: USB-C (5V → onboard 3.3V LDO)
-- LiPo battery: connect via MCP73831 charger circuit (Phase 9)
-- Battery ADC: voltage divider from battery+ → GPIO → GND
-
----
-
-## Schematic Notes
-
-- **TFT_BL** can be connected directly to 3.3V for constant-on backlight (bypasses PWM dimming)
-- **TFT_RST** can be tied to the ESP32 EN pin if you don't need software reset
-- The SD card module's 3.3V regulator should be enabled (most modules have one)
-- All grounds must share a common reference
-
----
-
-## Waveshare ESP32-S3-Zero Pinout Reference
-
-The Waveshare ESP32-S3-Zero has two rows of pins. GPIO numbers 0-21 are generally available. Refer to the official datasheet at:
-
-`https://www.waveshare.com/wiki/ESP32-S3-Zero`
-
-for the definitive pinout diagram before finalising your wiring.
+| What you see | What to do |
+|---|---|
+| White screen | Check RST, DC and CS. If they are right, open the Serial Monitor at 115200 baud. A board that starts again and again has a wrong line in `tft_setup.h`: `USE_FSPI_PORT` must be there. |
+| Dark screen | Check the backlight wire, then the supply. |
+| Coloured dots along an edge, or the frame is cut off | Your panel starts at another dot. Replace `ST7735_GREENTAB3` by `ST7735_GREENTAB2` or `ST7735_GREENTAB128` in `tft_setup.h`. |
+| Red and blue swapped | Add `#define TFT_RGB_ORDER TFT_RGB` to `tft_setup.h`. |
+| Picture breaks up now and then | Use shorter wires, or lower `SPI_FREQUENCY`. |
+| "No SD card" | Check the supply of the module as described above, the MISO wire, and that the card is FAT32. |
+| A button does nothing, or acts without a press | It must connect its pin to GND. Buttons with four legs have two legs that are always connected; use two legs that face each other diagonally. |

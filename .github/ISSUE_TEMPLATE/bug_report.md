@@ -6,20 +6,25 @@ labels: 'bug'
 assignees: ''
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What goes wrong?**
 
-**Hardware Setup**
- - MCU: [e.g. Waveshare ESP32-S3-Zero]
- - Display: [e.g. ST7735S 128x128]
- - Power Source: [e.g. USB-C 5V / LiPo]
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Boot system
-2. Navigate to '...'
-3. Click on '....'
-4. See error
+**What did you expect?**
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+
+**How can someone else see it?** Name the app and the buttons, one step per line.
+
+1.
+2.
+
+**Your device**
+ - PocketOS version (Setup > About):
+ - Board:
+ - Display:
+ - Does it also happen in the [simulator](https://nodenexus.github.io/POCKETOS/)?
+
+**Serial Monitor** (115200 baud), if you can get it:
+
+```
+
+```

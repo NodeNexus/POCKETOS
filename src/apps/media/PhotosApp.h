@@ -1,45 +1,29 @@
 #pragma once
-// =============================================================================
-// PhotosApp.h — Photo Viewer and Slideshow
-// =============================================================================
+// PhotosApp.h: the JPG photos in /PocketOS/photos, one by one or as a slideshow.
 
 #include "src/apps/App.h"
-#include "src/ui/Menu.h"
 #include "src/core/StorageManager.h"
-
-enum class PhotoScreen {
-    BROWSER,
-    VIEWER,
-    SLIDESHOW
-};
+#include "src/ui/Menu.h"
 
 class PhotosApp : public App {
 public:
-    PhotosApp();
-
-    const AppInfo& getInfo()             const override { return _info; }
-    void           onCreate()                  override;
-    void           onEnter()                   override;
-    void           update(uint32_t deltaMs)    override;
-    void           render(TFT_eSPI& tft)       override;
-    void           handleInput(AppEvent event) override;
-    void           onExit()                    override;
-
-    static void drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color);
+    const AppInfo& getInfo() const override { return _info; }
+    void onEnter() override;
+    void update(uint32_t deltaMs) override;
+    void render(TFT_eSPI& tft) override;
+    void handleInput(AppEvent event) override;
+    bool handlesBack() const override { return _viewing; }
+    bool keepsScreenOn() const override { return _viewing && _slideshow; }
 
 private:
-    void loadDirectory();
-    void showImage(int index);
+    void show(int index);
 
-    Menu           _menu;
-    PhotoScreen    _screen      = PhotoScreen::BROWSER;
-    bool           _needsRedraw = true;
-    
-    FileInfo       _files[32];
-    uint16_t       _fileCount   = 0;
-    
-    int            _currentImageIndex = -1;
-    uint32_t       _slideshowTimerMs = 0;
-    
+    FileInfo _photos[32];
+    uint16_t _count     = 0;
+    Menu     _menu;
+    bool     _viewing   = false;
+    bool     _slideshow = false;
+    bool     _drawn     = false;        // the current photo is on the canvas
+    uint32_t _waited    = 0;
     static const AppInfo _info;
 };

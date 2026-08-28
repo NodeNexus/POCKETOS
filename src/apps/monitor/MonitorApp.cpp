@@ -1,124 +1,82 @@
 #include "src/apps/monitor/MonitorApp.h"
-#include "src/ui/StatusBar.h"
-#include "src/ui/Theme.h"
-#include "src/debug.h"
+#include "src/apps/AppIcons.h"
+#include "src/core/SettingsManager.h"
 #include "src/core/SysNetworkManager.h"
-#include <HTTPClient.h>
+#include "src/ui/StatusBar.h"
+#include "src/ui/TextUtils.h"
+#include "src/ui/Theme.h"
+#include "src/ui/Widgets.h"
+#include <ArduinoJson.h>
 
-void MonitorApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    // Draw a simple server/raspberry pi icon
-    tft.drawRect(cx - 6, cy - 6, 12, 12, color);
-    tft.fillRect(cx - 3, cy - 3, 2, 2, color);
-    tft.fillRect(cx + 1, cy - 3, 2, 2, color);
-    tft.fillRect(cx - 3, cy + 1, 6, 2, color);
-}
+static constexpr uint32_t REFRESH_MS = 5000, RETRY_MS = 10000;
 
-const AppInfo MonitorApp::_info = { 3, "Monitor", MonitorApp::drawIcon };
-
-MonitorApp::MonitorApp() {}
-
-void MonitorApp::onCreate() {
-    LOG_INFO("MonitorApp: onCreate");
-}
+const AppInfo MonitorApp::_info = { "Monitor", ICON_MONITOR };
 
 void MonitorApp::onEnter() {
-    _state = MonitorState::LOADING;
-    _needsRedraw = true;
-    fetchStatus();
+    _ready   = false;
+    _error   = nullptr;
+    _count   = 0;
+    _nextTry = millis();
 }
 
-void MonitorApp::onExit() {
-}
-
-void MonitorApp::fetchStatus() {
-    if (!SysNetworkManager::instance().isConnected()) {
-        _state = MonitorState::ERROR;
-        return;
+void MonitorApp::update(uint32_t) {
+    if (_fetch.finished()) {
+        read();
+        _fetch.body = "";
+        _nextTry = millis() + (_error ? RETRY_MS : REFRESH_MS);
     }
-    
-    HTTPClient http;
-    // Default mock endpoint for a local Raspberry Pi running a python status script
-    String url = "http://192.168.1.100:5000/status";
-    http.begin(url);
-    http.setTimeout(2000); // short timeout so it doesn't block forever if unreachable
-    int httpCode = http.GET();
-    
-    if (httpCode > 0) {
-        if (httpCode == HTTP_CODE_OK) {
-            String payload = http.getString();
-            JsonDocument doc;
-            DeserializationError error = deserializeJson(doc, payload);
-            
-            if (!error) {
-                _cpuLoad = doc["cpu"]; // expecting percentage 0-100
-                _ramUsage = doc["ram"]; // expecting MB used
-                _temperature = doc["temp"]; // expecting celsius
-                _state = MonitorState::LOADED;
-            } else {
-                _state = MonitorState::ERROR;
-            }
-        } else {
-            _state = MonitorState::ERROR;
-        }
-    } else {
-        _state = MonitorState::ERROR;
-    }
-    http.end();
-    _needsRedraw = true;
+    const String address = SettingsManager::instance().getMonitorAddress();
+    if (address.isEmpty() || _fetch.busy() || (int32_t)(millis() - _nextTry) < 0) return;
+    if (!SysNetworkManager::instance().isConnected()) return;
+    _fetch.start("http://" + address + "/status");
 }
 
-void MonitorApp::update(uint32_t /*deltaMs*/) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
+void MonitorApp::read() {
+    JsonDocument doc;
+    _error = nullptr;
+    if (_fetch.status < 0) _error = "No answer from";
+    else if (_fetch.status != 200 || deserializeJson(doc, _fetch.body) || !doc["cpu"].is<float>()) _error = "Unclear answer from";
+    if (_error) { _ready = false; return; }
+
+    _name        = toPlainText(doc["name"] | "Raspberry Pi");
+    _cpu         = doc["cpu"];
+    _ram         = doc["ram"] | 0.0f;
+    _ramTotal    = doc["ram_total"] | 0.0f;
+    _temperature = doc["temp"] | NAN;           // not every computer has a sensor
+    _ready       = true;
+
+    if (_count == SAMPLES) memmove(_history, _history + 1, --_count * sizeof(_history[0]));
+    _history[_count++] = (int16_t)lroundf(_cpu);
+}
+
+void MonitorApp::handleInput(AppEvent event) {
+    if (event == AppEvent::BTN_SELECT_SHORT) _nextTry = millis();
 }
 
 void MonitorApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
     const ThemeColors& c = Theme::instance().colors();
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
+    const String address = SettingsManager::instance().getMonitorAddress();
+    StatusBar::render(tft);
+    Widgets::drawHeader(tft, _ready ? _name.c_str() : "Monitor");
 
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-    tft.setTextColor(c.primary);
-    int16_t tw = tft.textWidth("Pi Monitor", 1);
-    tft.drawString("Pi Monitor", (SCREEN_WIDTH - tw) / 2, STATUS_BAR_HEIGHT + 4, 1);
-    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
+    if (address.isEmpty()) return Widgets::drawMessage(tft, "No Raspberry Pi yet.\nAdd its address in\nSetup > Wi-Fi", c.textMuted);
+    if (!_ready && !SysNetworkManager::instance().isConnected()) return Widgets::drawMessage(tft, "Not connected\nto Wi-Fi.", c.textMuted);
+    if (_error) return Widgets::drawMessage(tft, (String(_error) + "\n" + fitText(address, SCREEN_WIDTH) + "\n\nSELECT tries again").c_str(), c.textMuted);
+    if (!_ready) return Widgets::drawMessage(tft, "Asking the Pi...", c.textMuted);
 
-    if (_state == MonitorState::LOADING) {
+    const auto row = [&](int16_t y, const char* label, const String& value, int percent, uint16_t color) {
         tft.setTextColor(c.textMuted);
-        tft.drawString("Connecting...", 20, 60, 1);
-    } else if (_state == MonitorState::ERROR) {
-        tft.setTextColor(c.error);
-        tft.drawString("Connection Failed.", 10, 50, 1);
-        tft.setTextColor(c.textMuted);
-        tft.drawString("Ensure Pi is up at", 10, 70, 1);
-        tft.drawString("192.168.1.100:5000", 10, 85, 1);
-    } else if (_state == MonitorState::LOADED) {
+        tft.drawString(label, 6, y, 1);
         tft.setTextColor(c.text);
-        
-        char cpuStr[16];
-        snprintf(cpuStr, sizeof(cpuStr), "CPU: %.1f%%", _cpuLoad);
-        tft.drawString(cpuStr, 10, 45, 1);
-        
-        char ramStr[16];
-        snprintf(ramStr, sizeof(ramStr), "RAM: %.0f MB", _ramUsage);
-        tft.drawString(ramStr, 10, 65, 1);
-        
-        char tempStr[16];
-        snprintf(tempStr, sizeof(tempStr), "Temp: %.1f C", _temperature);
-        tft.drawString(tempStr, 10, 85, 1);
-    }
-}
+        tft.drawString(value, SCREEN_WIDTH - 6 - value.length() * 6, y, 1);
+        Widgets::drawBar(tft, 6, y + 10, SCREEN_WIDTH - 12, 4, percent, color);
+    };
+    const auto level = [&](float value, float warn, float bad) { return value >= bad ? c.error : value >= warn ? c.warning : c.success; };
 
-void MonitorApp::handleInput(AppEvent e) {
-    if (e == AppEvent::BTN_SELECT_LONG) {
-        requestExit = true;
-    } else if (e == AppEvent::BTN_SELECT_SHORT) {
-        _state = MonitorState::LOADING;
-        _needsRedraw = true;
-        fetchStatus();
-    }
+    row(BODY_TOP + 4, "Processor", String(_cpu, 0) + " %", _cpu, level(_cpu, 70, 90));
+    if (_ramTotal > 0) row(BODY_TOP + 22, "Memory", String(_ram / 1024, 1) + "/" + String(_ramTotal / 1024, 1) + " GB", 100 * _ram / _ramTotal, level(100 * _ram / _ramTotal, 75, 90));
+    else row(BODY_TOP + 22, "Memory", String(_ram, 0) + " MB", 0, c.success);
+    if (isnan(_temperature)) row(BODY_TOP + 40, "Temperature", "unknown", 0, c.success);
+    else row(BODY_TOP + 40, "Temperature", String(_temperature, 1) + " C", _temperature, level(_temperature, 65, 80));
+    Widgets::drawChart(tft, 6, BODY_TOP + 60, SCREEN_WIDTH - 12, 34, _history, _count, 0, 100, c.primary);
 }

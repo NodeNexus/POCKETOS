@@ -1,27 +1,14 @@
 #ifndef POCKETOS_STORAGE_MANAGER_H
 #define POCKETOS_STORAGE_MANAGER_H
-// =============================================================================
-// StorageManager.h — SD card access and safe file I/O
+// StorageManager.h: the SD card. Everything here simply fails when there is no card.
 //
-// SD card shares the SPI bus with the TFT display. Each device has its own
-// CS pin. SD access happens between render frames (cooperative scheduling),
-// so concurrent SPI conflicts are avoided by design in Phase 1.
-// A SPI mutex should be added if FreeRTOS tasks are introduced later.
-//
-// All public methods degrade gracefully when the SD card is absent.
-// =============================================================================
+// The card uses the same SPI wires as the display. That is safe because PocketOS does one thing at a
+// time: a file is read between two pictures, never during one.
 
 #include <Arduino.h>
-#include <SD.h>
 #include <FS.h>
+#include <SD.h>
 #include "src/board_config.h"
-
-enum class SDStatus : uint8_t {
-    NOT_INITIALIZED,
-    NOT_PRESENT,
-    OK,
-    ERROR
-};
 
 struct FileInfo {
     char     name[64];
@@ -33,45 +20,25 @@ class StorageManager {
 public:
     static StorageManager& instance();
 
-    // Attempt to mount SD card; returns false if absent (non-fatal)
-    bool init();
+    bool init();                        // looks for a card and creates the PocketOS folders
+    bool remount();                     // after a card was put in
+    bool isAvailable() const { return _available; }
 
-    // Re-attempt mount (call if SD status is NOT_PRESENT)
-    bool remount();
-
-    SDStatus getStatus()   const { return _status; }
-    bool     isAvailable() const { return _status == SDStatus::OK; }
-
-    // -----------------------------------------------------------------------
-    // File operations — all return false if SD unavailable
-    // -----------------------------------------------------------------------
     bool readFile(const char* path, String& out);
-    bool writeFile(const char* path, const char* content, bool append = false);
+    bool writeFile(const char* path, const String& content);
     bool fileExists(const char* path);
-    bool deleteFile(const char* path);
-    bool createDir(const char* path);
+    File openFile(const char* path);
 
-    // Stream access (caller must close)
-    File openFile(const char* path, const char* mode = FILE_READ);
+    // Fills `out` with up to `maxItems` entries, folders first, then by name.
+    uint16_t listDir(const char* path, FileInfo* out, uint16_t maxItems);
 
-    // List directory up to maxItems (populates outArray, sets outCount)
-    bool listDir(const char* path, FileInfo* outArray, uint16_t maxItems, uint16_t& outCount);
-
-    // -----------------------------------------------------------------------
-    // Card information
-    // -----------------------------------------------------------------------
-    uint64_t totalBytes()  const;
-    uint64_t usedBytes()   const;
-    uint64_t freeBytes()   const;
-    uint32_t cardSizeMB()  const;
-
-    // Create the PocketOS directory tree on first mount
-    void ensureDirectories();
+    uint32_t cardSizeMB() const;
+    uint32_t usedMB() const;
+    uint32_t freeMB() const;
 
 private:
     StorageManager() = default;
-
-    SDStatus _status = SDStatus::NOT_INITIALIZED;
+    bool _available = false;
 };
 
-#endif // POCKETOS_STORAGE_MANAGER_H
+#endif

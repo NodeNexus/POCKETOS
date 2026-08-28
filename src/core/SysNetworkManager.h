@@ -1,54 +1,43 @@
 #ifndef SYS_NETWORK_MANAGER_H
 #define SYS_NETWORK_MANAGER_H
-// =============================================================================
-// SysNetworkManager.h — Wi-Fi connection management
-//
-// Phase 1: Init hardware, expose status. Blocking connect() for setup.
-// Phase 3: Non-blocking connect, scan UI, saved networks.
-// =============================================================================
+// SysNetworkManager.h: keeps Wi-Fi connected without ever making the buttons wait.
 
 #include <Arduino.h>
 #include <WiFi.h>
 
 enum class WifiState : uint8_t {
-    WIFI_OFF     = 0,    // Renamed from DISABLED — Arduino #defines DISABLED as a macro
-    DISCONNECTED,
-    CONNECTING,
-    CONNECTED,
-    AP_MODE,
-    WIFI_ERROR
+    Off,
+    Idle,           // no network saved, or waiting before the next try
+    Connecting,
+    Connected,
+    Setup           // the board is a hotspot for the setup page
 };
 
 class SysNetworkManager {
 public:
     static SysNetworkManager& instance();
 
-    void init(bool enabled);
-    void update();   // Check for drops; call each loop()
+    void apply();                       // starts, stops or connects, as the settings say
+    void update();                      // call in every loop
+    void enterSetup();                  // hands Wi-Fi over to the setup page; apply() takes it back
 
-    bool connect   (const char* ssid, const char* password);
-    void disconnect();
+    WifiState getState()    const { return _state; }
+    bool      isConnected() const { return _state == WifiState::Connected; }
 
-    WifiState  getState()     const { return _state; }
-    bool       isConnected()  const { return _state == WifiState::CONNECTED; }
-    bool       isEnabled()    const { return _enabled; }
+    String  getLocalIPStr() const { return isConnected() ? WiFi.localIP().toString() : String(); }
+    int32_t getRSSI()       const { return isConnected() ? WiFi.RSSI() : 0; }
+    uint8_t getBars()       const;      // 0 to 4
 
-    // Network information (valid only when connected)
-    String     getSSID()      const;
-    String     getLocalIPStr()const;
-    String     getMacAddress()const;
-    int32_t    getRSSI()      const;
-    uint8_t    getChannel()   const;
-
-    // Scan (blocking; Phase 3 will add async variant)
-    int        scanNetworks();
+    void startScan();
+    int  scanResult() const { return WiFi.scanComplete(); }     // -1 still looking, -2 failed
 
 private:
     SysNetworkManager() = default;
+    void connect();
 
-    bool      _enabled        = false;
-    WifiState _state          = WifiState::WIFI_OFF;
-    uint32_t  _connectStartMs = 0;
+    WifiState _state      = WifiState::Off;
+    uint32_t  _since      = 0;
+    bool      _toldFailed = false;
 };
 
-#endif // SYS_NETWORK_MANAGER_H
+#endif

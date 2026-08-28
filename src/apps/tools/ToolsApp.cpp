@@ -1,167 +1,136 @@
 #include "src/apps/tools/ToolsApp.h"
+#include "src/apps/AppIcons.h"
+#include "src/core/NotificationManager.h"
+#include "src/core/PowerManager.h"
+#include "src/core/TimeManager.h"
 #include "src/ui/StatusBar.h"
 #include "src/ui/Theme.h"
-#include "src/debug.h"
-#include "src/core/TimeManager.h"
-#include <stdio.h>
+#include "src/ui/Widgets.h"
 
-void ToolsApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.drawCircle(cx, cy, 10, color);
-    tft.drawLine(cx, cy, cx, cy - 6, color);
-    tft.drawLine(cx, cy, cx + 4, cy + 4, color);
+static constexpr uint32_t RING_MS = 10000;
+
+const AppInfo ToolsApp::_info = { "Tools", ICON_TOOLS };
+
+ToolsApp::ToolsApp() {
+    for (const char* name : { "Clock", "Stopwatch", "Timer", "Calculator" }) _menu.addItem(name, ">");
 }
 
-const AppInfo ToolsApp::_info = { 5, "Tools", ToolsApp::drawIcon };
+void ToolsApp::onEnter() { _page = Page::Menu; }
 
-ToolsApp::ToolsApp() {}
-
-void ToolsApp::onCreate() {
-    LOG_INFO("ToolsApp: onCreate");
+bool ToolsApp::keepsScreenOn() const {
+    return _page == Page::Clock || (_page == Page::Stopwatch && _watchRuns) || (_page == Page::Timer && _timerRuns);
 }
 
-void ToolsApp::onEnter() {
-    _state = ToolState::MENU;
-    _needsRedraw = true;
-    _menu.clear();
-    _menu.addItem("Clock");
-    _menu.addItem("Stopwatch");
+uint32_t ToolsApp::timerLeftMs() const {
+    if (_timerRuns) return max<int32_t>(0, _timerEnd - millis());
+    return _timerPaused ? _timerPaused : _timerMinutes * 60000UL;
 }
 
-void ToolsApp::onExit() {
+void ToolsApp::background() {
+    if (_rangAt && millis() - _rangAt > RING_MS) _rangAt = 0;
+    if (!_timerRuns || (int32_t)(millis() - _timerEnd) < 0) return;
+    _timerRuns   = false;
+    _timerPaused = 0;
+    _rangAt      = millis() | 1;
+    PowerManager::instance().reportActivity();              // switches the screen on
+    NotificationManager::instance().push("Time is up!", RING_MS);
 }
 
-void ToolsApp::update(uint32_t /*deltaMs*/) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
-    
-    if (_state == ToolState::STOPWATCH && _swRunning) {
-        _needsRedraw = true; // Constantly redraw stopwatch
-    }
-    if (_state == ToolState::CLOCK) {
-        // Redraw every second to update clock, TimeManager already triggers status bar dirty on minute change, but we want seconds
-        static uint32_t lastClockMs = 0;
-        if (millis() - lastClockMs > 1000) {
-            lastClockMs = millis();
-            _needsRedraw = true;
-        }
+void ToolsApp::handleInput(AppEvent event) {
+    if (event == AppEvent::BTN_SELECT_LONG) { _page = Page::Menu; return; }
+    const bool select = event == AppEvent::BTN_SELECT_SHORT;
+
+    switch (_page) {
+        case Page::Menu:
+            if (!_menu.handle(event) && select) _page = (Page)_menu.getSelected();
+            break;
+
+        case Page::Clock:
+            if (select) _page = Page::Menu;
+            break;
+
+        case Page::Stopwatch:
+            if (select) {
+                _watchMs    = stopwatchMs();
+                _watchStart = millis();
+                _watchRuns  = !_watchRuns;
+            } else if (event == AppEvent::BTN_DOWN_SHORT && !_watchRuns) {
+                _watchMs = 0;
+            }
+            break;
+
+        case Page::Timer:
+            _rangAt = 0;
+            if (select) {
+                if (_timerRuns) _timerPaused = max<uint32_t>(1, timerLeftMs());
+                else _timerEnd = millis() + timerLeftMs();
+                _timerRuns = !_timerRuns;
+            } else if (!_timerRuns && (isUp(event) || isDown(event))) {
+                if (!_timerPaused) _timerMinutes = constrain(_timerMinutes + (isUp(event) ? 1 : -1), 1, 99);
+                _timerPaused = 0;                           // the first press goes back to the full time
+            }
+            break;
+
+        case Page::Calculator:
+            _calculator.handle(event);
+            break;
     }
 }
 
 void ToolsApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
-    const ThemeColors& c = Theme::instance().colors();
-    
-    if (_state == ToolState::MENU) {
-        tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
-        tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-        tft.setTextColor(c.primary);
-        int16_t tw = tft.textWidth("Tools", 1);
-        tft.drawString("Tools", (SCREEN_WIDTH - tw) / 2, STATUS_BAR_HEIGHT + 4, 1);
-        tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
-        _menu.render(tft, STATUS_BAR_HEIGHT + 19, CONTENT_HEIGHT - 19);
-    } else if (_state == ToolState::STOPWATCH) {
-        tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
-        tft.setTextColor(c.text);
-        
-        uint32_t currentElapsed = _swElapsedMs;
-        if (_swRunning) {
-            currentElapsed += (millis() - _swStartMs);
-        }
-        
-        uint32_t ms = currentElapsed % 1000;
-        uint32_t s = (currentElapsed / 1000) % 60;
-        uint32_t m = (currentElapsed / 60000) % 60;
-        
-        char buf[32];
-        snprintf(buf, sizeof(buf), "%02u:%02u.%03u", (unsigned)m, (unsigned)s, (unsigned)ms);
-        int16_t tw = tft.textWidth(buf, 4);
-        tft.drawString(buf, (SCREEN_WIDTH - tw) / 2, 60, 4);
-        
-        tft.setTextColor(c.textMuted);
-        tft.drawString("SELECT: Start/Stop", 10, 100, 1);
-        tft.drawString("LONG: Reset/Back", 10, 110, 1);
-    } else if (_state == ToolState::CLOCK) {
-        tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
-
-        // Header
-        tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-        tft.setTextColor(c.primary);
-        int16_t thw = tft.textWidth("Clock", 1);
-        tft.drawString("Clock", (SCREEN_WIDTH - thw) / 2, STATUS_BAR_HEIGHT + 4, 1);
-        tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
-
-        // Time display — uses TimeManager which falls back to uptime if NTP not synced
-        char timeBuf[16];
-        TimeManager::instance().getTimeString(timeBuf, sizeof(timeBuf));
-        tft.setTextColor(c.primary);
-        int16_t tw = tft.textWidth(timeBuf, 4);
-        tft.drawString(timeBuf, (SCREEN_WIDTH - tw) / 2, 50, 4);
-
-        // Date display
-        char dateBuf[16];
-        TimeManager::instance().getDateString(dateBuf, sizeof(dateBuf));
-        tft.setTextColor(c.textMuted);
-        int16_t dw = tft.textWidth(dateBuf, 2);
-        tft.drawString(dateBuf, (SCREEN_WIDTH - dw) / 2, 80, 2);
-
-        // Synced indicator
-        tft.setTextColor(c.textDisabled);
-        const char* syncLabel = TimeManager::instance().isSynced() ? "NTP Synced" : "Not Synced";
-        tft.drawString(syncLabel, (SCREEN_WIDTH - tft.textWidth(syncLabel, 1)) / 2, 105, 1);
+    StatusBar::render(tft);
+    switch (_page) {
+        case Page::Menu:       Widgets::drawHeader(tft, "Tools"); _menu.render(tft); break;
+        case Page::Clock:      drawClock(tft); break;
+        case Page::Stopwatch:  drawStopwatch(tft); break;
+        case Page::Timer:      drawTimer(tft); break;
+        case Page::Calculator: _calculator.render(tft); break;
     }
 }
 
-void ToolsApp::handleInput(AppEvent e) {
-    if (_state == ToolState::MENU) {
-        switch (e) {
-            case AppEvent::BTN_UP_SHORT:
-            case AppEvent::BTN_UP_HELD:
-                _menu.selectPrev();
-                _needsRedraw = true;
-                break;
-            case AppEvent::BTN_DOWN_SHORT:
-            case AppEvent::BTN_DOWN_HELD:
-                _menu.selectNext();
-                _needsRedraw = true;
-                break;
-            case AppEvent::BTN_SELECT_SHORT:
-                if (_menu.getSelected() == 0) _state = ToolState::CLOCK;
-                if (_menu.getSelected() == 1) _state = ToolState::STOPWATCH;
-                _needsRedraw = true;
-                break;
-            case AppEvent::BTN_SELECT_LONG:
-                requestExit = true;
-                break;
-            default: break;
-        }
-    } else if (_state == ToolState::STOPWATCH) {
-        if (e == AppEvent::BTN_SELECT_SHORT) {
-            if (_swRunning) {
-                _swElapsedMs += (millis() - _swStartMs);
-                _swRunning = false;
-            } else {
-                _swStartMs = millis();
-                _swRunning = true;
-            }
-            _needsRedraw = true;
-        } else if (e == AppEvent::BTN_SELECT_LONG) {
-            if (_swElapsedMs > 0 || _swRunning) {
-                _swRunning = false;
-                _swElapsedMs = 0;
-                _needsRedraw = true;
-            } else {
-                _state = ToolState::MENU;
-                _needsRedraw = true;
-            }
-        }
-    } else if (_state == ToolState::CLOCK) {
-        if (e == AppEvent::BTN_SELECT_LONG || e == AppEvent::BTN_SELECT_SHORT) {
-            _state = ToolState::MENU;
-            _needsRedraw = true;
-        }
+void ToolsApp::drawClock(TFT_eSPI& tft) {
+    const ThemeColors& c = Theme::instance().colors();
+    Widgets::drawHeader(tft, "Clock");
+    struct tm t;
+    if (!TimeManager::instance().getLocal(t)) {
+        return Widgets::drawMessage(tft, "The time comes from\nthe internet.\n\nSet up Wi-Fi in\nSetup > Wi-Fi", c.textMuted);
     }
+    char text[16];
+    TimeManager::instance().getTimeString(text, sizeof(text));
+    tft.setTextColor(c.primary);
+    Widgets::drawCentered(tft, text, 40, 6);
+    Widgets::drawBar(tft, 14, 88, SCREEN_WIDTH - 28, 2, t.tm_sec * 100 / 59, c.primary);
+    TimeManager::instance().getDateString(text, sizeof(text));
+    tft.setTextColor(c.text);
+    Widgets::drawCentered(tft, text, 98, 2);
+}
+
+void ToolsApp::drawStopwatch(TFT_eSPI& tft) {
+    const ThemeColors& c = Theme::instance().colors();
+    const uint32_t ms = stopwatchMs();
+    Widgets::drawHeader(tft, "Stopwatch");
+    char text[16];
+    if (ms < 3600000) snprintf(text, sizeof(text), "%02lu:%02lu.%lu", (unsigned long)(ms / 60000), (unsigned long)(ms / 1000 % 60), (unsigned long)(ms / 100 % 10));
+    else snprintf(text, sizeof(text), "%lu:%02lu:%02lu", (unsigned long)(ms / 3600000), (unsigned long)(ms / 60000 % 60), (unsigned long)(ms / 1000 % 60));
+    tft.setTextColor(_watchRuns ? c.primary : c.text);
+    Widgets::drawCentered(tft, text, 54, 4);
+    tft.setTextColor(c.textMuted);
+    Widgets::drawCentered(tft, _watchRuns ? "SELECT: stop" : "SELECT: start", 96, 1);
+    if (!_watchRuns && ms) Widgets::drawCentered(tft, "DOWN: back to zero", 108, 1);
+}
+
+void ToolsApp::drawTimer(TFT_eSPI& tft) {
+    const ThemeColors& c = Theme::instance().colors();
+    const uint32_t seconds = (timerLeftMs() + 999) / 1000;
+    Widgets::drawHeader(tft, "Timer");
+    if (_rangAt && (millis() - _rangAt) / 400 % 2 == 0) tft.fillRect(0, BODY_TOP, SCREEN_WIDTH, BODY_HEIGHT, c.selection);
+
+    char text[16];
+    snprintf(text, sizeof(text), "%02lu:%02lu", (unsigned long)(seconds / 60), (unsigned long)(seconds % 60));
+    tft.setTextColor(_timerRuns || _rangAt ? c.primary : c.text);
+    Widgets::drawCentered(tft, _rangAt ? "00:00" : text, 40, 6);
+    if (_timerRuns || _timerPaused) Widgets::drawBar(tft, 14, 88, SCREEN_WIDTH - 28, 3, timerLeftMs() / (_timerMinutes * 600), c.primary);
+    tft.setTextColor(c.textMuted);
+    Widgets::drawCentered(tft, _timerRuns ? "SELECT: pause" : _timerPaused ? "SELECT: go on" : "SELECT: start", 98, 1);
+    if (!_timerRuns) Widgets::drawCentered(tft, _timerPaused ? "UP/DOWN: start over" : "UP/DOWN: minutes", 110, 1);
 }

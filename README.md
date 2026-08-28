@@ -1,215 +1,114 @@
 # PocketOS
 
-A modular, application-based embedded operating environment for the **Waveshare ESP32-S3-Zero** with a **ST7735S 128×128 TFT display**, three physical buttons, microSD storage, Wi-Fi, and a clean expandable architecture.
+A small operating system for a handheld that you can build yourself: an ESP32-S3 board, a 128 × 128 display and three buttons.
 
-PocketOS is not a demo sketch — it is a structured C++ firmware that behaves like a tiny handheld computer with an application launcher, reusable system services, persistent settings, and a polished 128×128 graphical interface.
+**[Try it in your browser](https://nodenexus.github.io/POCKETOS/)**. The page runs the real firmware, so you can press its buttons before you buy a single part.
 
----
+![Twelve screens of PocketOS: home, weather, a photo, a Raspberry Pi monitor, four games, clock, calculator, pet and the code for the phone setup](docs/screens.png)
 
-## Features (Phase 1 — Foundation)
+## Apps
 
-- **Boot animation** — step-by-step initialization with visual ✓/✗ feedback  
-- **3×3 icon launcher** — paged icon grid with animated selection  
-- **Dark / Light / Cyber themes** — persisted in NVS flash  
-- **Status bar** — live time, Wi-Fi status, SD indicator  
-- **Settings app** — brightness, theme, Wi-Fi toggle, storage info, About  
-- **Notification toasts** — slide-in/out overlays, non-blocking  
-- **Power management** — dim → sleep after configurable inactivity  
-- **SD card** — graceful detection and directory scaffolding  
-- **Modular app stack** — launch/exit/home navigation via 3 buttons  
+| App | What it does |
+|---|---|
+| Games | Snake, Pong, Breakout and 2048, each with a best score |
+| Weather | Now and the next three days for your city, from [open-meteo.com](https://open-meteo.com), without an account |
+| Tools | Clock, stopwatch, timer and calculator. Stopwatch and timer go on while you use other apps |
+| Files | Walks through the SD card, reads text files and shows photos |
+| Network | Your connection, its signal over the last minute, and the networks around you |
+| Photos | JPG photos from the SD card, one by one or as a slideshow |
+| Pet | Wants food, fun and sleep, and gets hungry while you are away |
+| Monitor | Processor, memory and temperature of a Raspberry Pi in your network |
+| Setup | Brightness, three colour themes, screen timeout, Wi-Fi and storage |
 
----
+UP and DOWN move, SELECT opens. **Hold SELECT for a second to go back**, or two seconds to go home.
 
-## System Architecture
+## Parts
 
-```mermaid
-flowchart TD
-    subgraph Hardware ["Hardware Layer"]
-        ESP["ESP32-S3-Zero MCU"]
-        TFT["ST7735S 128x128 SPI Display"]
-        BTN["3x Push Buttons (UP / SELECT / DOWN)"]
-        SD["SPI MicroSD Module"]
-    end
+| Part | Notes |
+|---|---|
+| Waveshare ESP32-S3-Zero | other ESP32-S3 boards work too, with their own pins |
+| 1.44" display, 128 × 128, ST7735S, SPI | |
+| 3 push buttons | |
+| SPI microSD module and a card formatted as FAT32 | only for photos, files and the pet's memory; everything else works without it |
 
-    subgraph Core ["PocketOS Core Services"]
-        HAL["TFT_eSPI Graphics Driver"]
-        INPUT["Debounced Button State Machine"]
-        PWR["Inactivity & Power Manager"]
-        NVS["NVS Flash Settings Storage"]
-    end
+## Wiring
 
-    subgraph UI ["Compositor & GUI"]
-        STATUS["Live Status Bar"]
-        LAUNCHER["Paged 3x3 Animated Launcher"]
-        THEMES["Theme Manager (Dark / Light / Cyber)"]
-    end
+| ESP32-S3-Zero | Display | SD card | Buttons |
+|---|---|---|---|
+| 11 | SDA (MOSI) | MOSI | |
+| 12 | SCL (SCK) | SCK | |
+| 13 | | MISO | |
+| 10 | CS | | |
+| 9 | DC (A0) | | |
+| 8 | RST | | |
+| 7 | BL (LED) | | |
+| 6 | | CS | |
+| 1, 2, 3 | | | UP, SELECT, DOWN, each to GND |
+| 3V3 | VCC | see below | |
+| GND | GND | GND | other side of every button |
 
-    subgraph Apps ["Application Stack"]
-        SETTINGS["System Settings App"]
-        CUSTOM["Modular Custom Apps"]
-    end
+Check the supply of your SD module: the common one with a voltage regulator needs 5 V at VCC, a plain one needs 3.3 V. [docs/WIRING.md](docs/WIRING.md) has the details and help for white screens and wrong colours.
 
-    Hardware --> Core
-    Core --> UI
-    UI --> Apps
-```
+## Put it on the board
 
----
+1. Install the [Arduino IDE](https://www.arduino.cc/en/software). Under **File > Preferences**, add this address to the additional boards manager URLs, then install **esp32 by Espressif Systems** in the Boards Manager:
 
-## Hardware
+   ```
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ```
 
-| Component | Part |
-|-----------|------|
-| MCU | Waveshare ESP32-S3-Zero |
-| Display | ST7735S 128×128 TFT (SPI) |
-| Input | 3 × push buttons (UP / SELECT / DOWN) |
-| Storage | SPI microSD card module |
-| Power | USB-C (battery circuit optional) |
+2. Install **TFT_eSPI**, **TJpg_Decoder** and **ArduinoJson** in the Library Manager. You do not have to edit any library: the display settings are in [tft_setup.h](tft_setup.h) in this folder.
+3. Get the code. If you download it as a ZIP, rename the folder from `POCKETOS-main` to `POCKETOS`, because the Arduino IDE wants the folder to have the name of the sketch.
 
-> See [docs/WIRING.md](docs/WIRING.md) for the complete pin assignment table.
+   ```bash
+   git clone https://github.com/NodeNexus/POCKETOS.git
+   ```
 
----
+4. Open `POCKETOS.ino`, choose **Tools > Board > esp32 > Waveshare ESP32-S3-Zero** and your port, and upload. If there is no port, hold BOOT on the board while you plug it in.
 
-## Project Structure
+Not sure about your wiring? Upload `test_display/test_display.ino` first. It checks the display, the buttons and the SD card one by one.
 
-```
-PocketOS/
-├── platformio.ini        ← Build config + TFT_eSPI pin flags
-├── include/
-│   ├── board_config.h    ← ALL GPIO assignments
-│   ├── system_config.h   ← Timing constants, feature flags
-│   └── debug.h           ← LOG_* macros
-└── src/
-    ├── main.cpp          ← setup() + loop()
-    ├── core/             ← System services (Display, Input, Storage …)
-    ├── ui/               ← Theme, Launcher, Menu, Dialog, Widgets, StatusBar
-    └── apps/             ← App base class + all applications
-        ├── App.h
-        ├── AppIcons.h    ← Programmatic icon drawing
-        ├── PlaceholderApp.h/.cpp
-        └── settings/
-            └── SettingsApp.h/.cpp
-```
+## First start
 
----
+Open **Weather** and press SELECT. PocketOS opens its own Wi-Fi and shows a code. Scan it with your phone, choose your network, type its password and your city, and save. Weather and clock start by themselves.
 
-## Requirements
+Photos go into `/PocketOS/photos` on the SD card. PocketOS creates the folder.
 
-- [PlatformIO](https://platformio.org/) (VS Code extension or CLI)
-- Python 3.8+
-
----
-
-## Installation
+**Monitor** needs a small helper on the Raspberry Pi. Copy [tools/pi_status.py](tools/pi_status.py) there and start it:
 
 ```bash
-git clone <your-repo-url> PocketOS
-cd PocketOS
-# Install PlatformIO if needed:
-pip install platformio
+python3 pi_status.py
 ```
 
----
+Then enter the address of the Pi in the phone setup, for example `192.168.1.50:5000`. The helper only reads four values, but everyone in your network can see them.
 
-## Building & Flashing
+## Write your own app
+
+An app is one class with a `render()` and a `handleInput()` function, and its icon is drawn with characters in the source code. [docs/APPLICATIONS.md](docs/APPLICATIONS.md) builds one step by step, and the simulator lets you try it without a board:
 
 ```bash
-# Build only
-pio run
-
-# Build and flash
-pio run --target upload
-
-# Open serial monitor (115200 baud)
-pio device monitor --baud 115200
+pip install ziglang==0.17.1        # the C++ compiler
+node simulator/build.mjs
+python -m http.server -d simulator 8000
 ```
 
-> The Waveshare ESP32-S3-Zero uses USB CDC for serial output.  
-> Make sure `-DARDUINO_USB_CDC_ON_BOOT=1` is set in `platformio.ini` (it is by default).
+Open http://localhost:8000. The simulator compiles the same source files and libraries as the board does, and imitates the chips around them. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it all fits together.
 
----
+## Tests
 
-## ⚠️ Before Flashing — Verify Wiring
-
-All GPIO numbers are in **`include/board_config.h`** and the TFT-specific pins are in **`platformio.ini`** build flags.
-
-Every pin that requires physical verification is marked `// TODO: VERIFY`.
-
-**You must confirm the correct GPIO assignments for your specific wiring before flashing.**
-
-See [docs/WIRING.md](docs/WIRING.md).
-
----
-
-## Library Dependencies
-
-| Library | Version | Purpose |
-|---------|---------|---------|
-| `bodmer/TFT_eSPI` | ^2.5.43 | Display driver + sprites |
-| `bblanchon/ArduinoJson` | ^7.2.1 | JSON config parsing (Phase 3+) |
-| ESP32 Arduino (built-in) | — | WiFi, SD, Preferences, time |
-
----
-
-## SD Card Directory Layout
-
-PocketOS creates this structure on first mount:
-
-```
-/PocketOS/
-├── config/     ← JSON configuration files
-├── saves/      ← App save data (games, pet, etc.)
-├── photos/     ← Photo viewer images
-├── music/      ← Audio playback (Phase 7+)
-├── logs/       ← Optional debug logs
-└── cache/      ← Weather/API cache
+```bash
+cd simulator && node --test
 ```
 
----
+The tests press the buttons and read the screen like a person: they set up Wi-Fi with a pretend phone, open files, check 18 sums on the calculator, eat 25 apples in Snake, win Pong, clear a wall in Breakout and play 2048 by the rules. GitHub runs them after every change and also compiles the firmware for the board.
 
-## Troubleshooting
+## Good to know
 
-| Symptom | Likely Cause | Fix |
-|---------|--------------|-----|
-| Black screen | Wrong TFT pins | Check `platformio.ini` TFT_* flags |
-| Wrong colours | BGR vs RGB order | Uncomment `-DTFT_RGB_ORDER=TFT_BGR` |
-| Inverted display | Inversion setting | Uncomment `-DTFT_INVERSION_ON=1` |
-| SD not found | Wrong CS pin | Check `PIN_SD_CS` in `board_config.h` |
-| Buttons unresponsive | Wrong GPIO | Check `PIN_BUTTON_*` in `board_config.h` |
-| No serial output | USB CDC not configured | Check `-DARDUINO_USB_CDC_ON_BOOT=1` |
+- Version 0.2.0 compiles for the ESP32-S3-Zero and passes all tests in the simulator. It has not run on the real board yet, so [tell me](https://github.com/NodeNexus/POCKETOS/issues) if something looks different on yours.
+- The Wi-Fi password is stored on the board without encryption. **Setup > Wi-Fi > Forget network** removes it.
+- Photos saved as "progressive" JPG cannot be shown. Save them as normal JPG.
+- There is no sound and no battery indicator.
 
----
+## License
 
-## Development Phases
-
-| Phase | Status | Description |
-|-------|--------|-------------|
-| 1 — Foundation | ✅ Complete | Display, input, launcher, settings, boot |
-| 2 — Storage | ⬜ Planned | SD file browser, text viewer, asset loading |
-| 3 — Network | ⬜ Planned | Wi-Fi scan/connect, NTP, RSSI graph |
-| 4 — Tools | ⬜ Planned | Clock, stopwatch, timer, calculator |
-| 5 — Games | ⬜ Planned | Snake, Pong, Breakout, 2048 |
-| 6 — Connected Apps | ⬜ Planned | Weather, Raspberry Pi monitor |
-| 7 — Media | ⬜ Planned | Photo viewer, slideshow |
-| 8 — Virtual Pet | ⬜ Planned | Tamagotchi-style pet |
-| 9 — Polish | ⬜ Planned | Animations, power management, optimisation |
-
----
-
-## Adding a New Application
-
-1. Create `src/apps/myapp/MyApp.h` and `MyApp.cpp`
-2. Inherit from `App` and implement the lifecycle methods
-3. Add an icon drawing function following the `AppIcons.h` pattern
-4. Instantiate statically in `main.cpp`
-5. Call `launcher.registerApp(&myApp)` in `setup()`
-
-See [docs/APPLICATIONS.md](docs/APPLICATIONS.md) for the full guide.
-
----
-
-## Docs
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Wiring](docs/WIRING.md)
-- [Applications](docs/APPLICATIONS.md)
+[MIT](LICENSE)

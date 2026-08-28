@@ -1,114 +1,112 @@
 #include "src/ui/Widgets.h"
-#include <math.h>
+#include "src/debug.h"
+#include "src/ui/TextUtils.h"
 
 namespace Widgets {
 
-void drawProgressBar(TFT_eSPI& tft,
-                     int16_t x, int16_t y, int16_t w, int16_t h,
-                     float progress,
-                     uint16_t fillColor, uint16_t bgColor, uint16_t borderColor) {
-    progress = constrain(progress, 0.0f, 1.0f);
-    int16_t r = h / 2;
-    tft.fillRoundRect(x, y, w, h, r, bgColor);
-    int16_t fillW = (int16_t)(progress * (w - 2));
-    if (fillW > 0) {
-        tft.fillRoundRect(x + 1, y + 1, fillW, h - 2, r - 1, fillColor);
+void drawHeader(TFT_eSPI& tft, const char* title) {
+    const ThemeColors& c = Theme::instance().colors();
+    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
+    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, HEADER_HEIGHT - 1, c.surface);
+    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + HEADER_HEIGHT - 1, SCREEN_WIDTH, c.border);
+    tft.setTextColor(c.text);
+    if (tft.textWidth(title, 2) <= SCREEN_WIDTH - 8) drawCentered(tft, title, STATUS_BAR_HEIGHT + 1, 2);
+    else drawCentered(tft, fitText(title, SCREEN_WIDTH - 8), STATUS_BAR_HEIGHT + 5, 1);
+}
+
+void drawCentered(TFT_eSPI& tft, const String& text, int16_t y, uint8_t font) {
+    const int16_t width = tft.textWidth(text, font);
+    if (width > SCREEN_WIDTH) LOG_WARN("Text is wider than the screen: %s", text.c_str());
+    tft.drawString(text, (SCREEN_WIDTH - width) / 2, y, font);
+}
+
+void drawMessage(TFT_eSPI& tft, const char* text, uint16_t color) {
+    int lines = 1;
+    for (const char* p = text; *p; p++) if (*p == '\n') lines++;
+    int16_t y = BODY_TOP + (BODY_HEIGHT - lines * 12) / 2;
+    tft.setTextColor(color);
+    String all(text);
+    for (int from = 0; from <= (int)all.length();) {
+        int to = all.indexOf('\n', from);
+        if (to < 0) to = all.length();
+        drawCentered(tft, all.substring(from, to), y, 1);
+        y += 12;
+        from = to + 1;
     }
-    tft.drawRoundRect(x, y, w, h, r, borderColor);
 }
 
-void drawToggle(TFT_eSPI& tft, int16_t x, int16_t y,
-                bool state, uint16_t onColor, uint16_t offColor) {
-    constexpr int16_t TW = 24, TH = 12;
-    tft.fillRoundRect(x, y, TW, TH, TH / 2, state ? onColor : offColor);
-    int16_t knobX = state ? (x + TW - TH) : x;
-    tft.fillCircle(knobX + TH / 2, y + TH / 2, (TH / 2) - 1, TFT_WHITE);
+void drawBar(TFT_eSPI& tft, int16_t x, int16_t y, int16_t w, int16_t h, int percent, uint16_t color) {
+    const ThemeColors& c = Theme::instance().colors();
+    tft.fillRect(x, y, w, h, c.surfaceVariant);
+    tft.fillRect(x, y, w * constrain(percent, 0, 100) / 100, h, color);
 }
 
-void drawScrollbar(TFT_eSPI& tft,
-                   int16_t x, int16_t y, int16_t h,
-                   uint8_t total, uint8_t visible, uint8_t offset,
-                   uint16_t trackColor, uint16_t thumbColor) {
+void drawScrollbar(TFT_eSPI& tft, int16_t x, int16_t y, int16_t h, int total, int visible, int offset) {
     if (total <= visible) return;
-    tft.drawFastVLine(x, y, h, trackColor);
-    int16_t thumbH = max((int16_t)4, (int16_t)((float)visible / total * h));
-    int16_t thumbY = y + (int16_t)((float)offset / total * h);
-    thumbY = constrain(thumbY, y, y + h - thumbH);
-    tft.fillRect(x - 1, thumbY, 3, thumbH, thumbColor);
+    const ThemeColors& c = Theme::instance().colors();
+    const int16_t thumb = max(6, h * visible / total);
+    tft.fillRect(x, y, 2, h, c.border);
+    tft.fillRect(x, y + (h - thumb) * offset / (total - visible), 2, thumb, c.primary);
 }
 
-void drawSignalBars(TFT_eSPI& tft, int16_t x, int16_t y,
-                    uint8_t strength, uint16_t activeColor, uint16_t inactiveColor) {
-    // 4 bars of increasing height (3, 5, 7, 9 px), 3 px wide, 1 px gap
+void drawSignalBars(TFT_eSPI& tft, int16_t x, int16_t y, uint8_t strength, uint16_t color, uint16_t dim) {
     for (uint8_t i = 0; i < 4; i++) {
-        int16_t bh = 3 + i * 2;
-        int16_t bx = x + i * 4;
-        int16_t by = y + (9 - bh);
-        tft.fillRect(bx, by, 3, bh, (i < strength) ? activeColor : inactiveColor);
+        const int16_t h = 3 + i * 2;
+        tft.fillRect(x + i * 4, y + 9 - h, 3, h, i < strength ? color : dim);
     }
 }
 
-void drawWifiIcon(TFT_eSPI& tft, int16_t cx, int16_t cy,
-                  bool connected, int8_t strength, uint16_t color) {
-    if (!connected) {
-        // Draw a simple disconnected symbol (diagonal cross)
-        tft.drawLine(cx - 4, cy - 4, cx + 4, cy + 4, color);
-        tft.drawLine(cx + 4, cy - 4, cx - 4, cy + 4, color);
-        return;
-    }
-    // Dot at base
-    tft.fillCircle(cx, cy + 5, 1, color);
-
-    // WiFi arcs: drawArc(x, y, r, ir, startAngle, endAngle, color, bg)
-    // TFT_eSPI angles: 0=12-o'clock, clockwise. Upper arc = 310° to 50°.
-    uint16_t dimC = (uint16_t)(((color >> 11) / 2) << 11 |
-                               (((color >> 5) & 0x3F) / 2) << 5 |
-                               ((color & 0x1F) / 2));
-    if (strength >= 1) tft.drawArc(cx, cy + 6, 4, 2, 310, 50, color, 0x0000);
-    if (strength >= 2) tft.drawArc(cx, cy + 6, 7, 5, 310, 50, color, 0x0000);
-    if (strength >= 3) tft.drawArc(cx, cy + 6, 10, 8, 310, 50, color, 0x0000);
-    (void)dimC;
-}
-
-void drawSDIcon(TFT_eSPI& tft, int16_t x, int16_t y, bool present, uint16_t color) {
-    // 8×10 SD card silhouette
-    tft.drawRect(x, y, 8, 10, color);
-    tft.drawLine(x, y + 2, x + 2, y, color);  // notched corner
-    if (present) {
-        tft.drawFastHLine(x + 2, y + 4, 4, color);
-        tft.drawFastHLine(x + 2, y + 6, 4, color);
+void drawChart(TFT_eSPI& tft, int16_t x, int16_t y, int16_t w, int16_t h,
+               const int16_t* values, int count, int low, int high, uint16_t color) {
+    const ThemeColors& c = Theme::instance().colors();
+    tft.drawFastHLine(x, y + h - 1, w, c.border);
+    for (int i = 1; i < count; i++) {
+        const int16_t x0 = x + (i - 1) * (w - 1) / (count - 1), x1 = x + i * (w - 1) / (count - 1);
+        const int16_t y0 = y + h - 2 - (constrain(values[i - 1], low, high) - low) * (h - 2) / (high - low);
+        const int16_t y1 = y + h - 2 - (constrain(values[i], low, high) - low) * (h - 2) / (high - low);
+        tft.drawLine(x0, y0, x1, y1, color);
     }
 }
 
-void drawBatteryIcon(TFT_eSPI& tft, int16_t x, int16_t y,
-                     uint8_t percent, bool charging, uint16_t color) {
-    // Outline: 14×7 + 2 px positive terminal
-    tft.drawRect(x, y, 13, 7, color);
-    tft.fillRect(x + 13, y + 2, 2, 3, color);
-    int16_t fillW = max((int16_t)0, (int16_t)((percent / 100.0f) * 11));
-    if (fillW) {
-        uint16_t fc = (percent <= 20) ? TFT_RED : color;
-        tft.fillRect(x + 1, y + 1, fillW, 5, fc);
+void drawWeather(TFT_eSPI& tft, int16_t cx, int16_t cy, int code, bool daylight, uint8_t s) {
+    const ThemeColors& c = Theme::instance().colors();
+    const uint16_t sun = c.warning, cloud = c.textMuted, wet = c.primary;
+
+    const bool clear = code <= 1, partly = code == 2;
+    if (clear || partly) {
+        const int16_t x = partly ? cx - 4 * s : cx, y = partly ? cy - 3 * s : cy, r = (partly ? 4 : 5) * s;
+        if (daylight) {
+            tft.fillCircle(x, y, r, sun);
+            static const int8_t rays[8][2] = { {0,-10}, {7,-7}, {10,0}, {7,7}, {0,10}, {-7,7}, {-10,0}, {-7,-7} };
+            for (auto& ray : rays)          // eight rays, two pixels long
+                tft.drawLine(x + ray[0] * (r + 2 * s) / 10, y + ray[1] * (r + 2 * s) / 10,
+                             x + ray[0] * (r + 4 * s) / 10, y + ray[1] * (r + 4 * s) / 10, sun);
+        } else {
+            tft.fillCircle(x, y, r, sun);   // the moon: a circle with a bite
+            tft.fillCircle(x + r / 2 + 1, y - r / 3, r, c.background);
+        }
+        if (clear) return;
     }
-    if (charging) {
-        tft.drawLine(x + 7, y + 1, x + 5, y + 4, TFT_YELLOW);
-        tft.drawLine(x + 5, y + 4, x + 7, y + 4, TFT_YELLOW);
-        tft.drawLine(x + 7, y + 4, x + 5, y + 6, TFT_YELLOW);
+
+    const int16_t y = cy + (partly ? 2 * s : -2 * s);
+    tft.fillCircle(cx - 4 * s, y + s, 3 * s, cloud);
+    tft.fillCircle(cx + s, y - s, 4 * s, cloud);
+    tft.fillCircle(cx + 6 * s, y + s, 3 * s, cloud);
+    tft.fillRect(cx - 4 * s, y + s, 10 * s + 1, 3 * s + 1, cloud);
+    if (code <= 3) return;
+
+    const int16_t below = y + 6 * s;
+    if (code == 45 || code == 48) {                                     // fog
+        for (int i = 0; i < 2; i++) tft.fillRect(cx - 7 * s, below + i * 3 * s, 16 * s, s, cloud);
+    } else if (code >= 95) {                                            // thunderstorm
+        tft.fillTriangle(cx + 2 * s, y + 3 * s, cx - 2 * s, below + 2 * s, cx + s, below + 2 * s, sun);
+        tft.fillTriangle(cx - s, below + s, cx + 3 * s, below + s, cx - s, below + 5 * s, sun);
+    } else if ((code >= 71 && code <= 77) || code == 85 || code == 86) { // snow
+        for (int i = -1; i <= 1; i++) tft.fillCircle(cx + s + i * 5 * s, below + (i ? 0 : 2 * s), s, c.text);
+    } else {                                                            // rain
+        for (int i = -1; i <= 1; i++)
+            for (int t = 0; t < s; t++) tft.drawLine(cx + s + i * 5 * s + t, below - s, cx + i * 5 * s + t, below + 3 * s, wet);
     }
-}
-
-void drawCheckmark(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.drawLine(cx - 4, cy,     cx - 1, cy + 3, color);
-    tft.drawLine(cx - 1, cy + 3, cx + 4, cy - 3, color);
-}
-
-void drawCrossMark(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.drawLine(cx - 3, cy - 3, cx + 3, cy + 3, color);
-    tft.drawLine(cx + 3, cy - 3, cx - 3, cy + 3, color);
-}
-
-void drawDivider(TFT_eSPI& tft, int16_t y, uint16_t color) {
-    tft.drawFastHLine(4, y, SCREEN_WIDTH - 8, color);
 }
 
 } // namespace Widgets

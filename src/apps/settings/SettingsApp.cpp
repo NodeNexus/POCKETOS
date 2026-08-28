@@ -1,296 +1,208 @@
 #include "src/apps/settings/SettingsApp.h"
+#include "src/apps/AppIcons.h"
+#include "src/apps/setup/SetupApp.h"
+#include "src/board_config.h"
+#include "src/core/AppManager.h"
+#include "src/core/DisplayManager.h"
+#include "src/core/NotificationManager.h"
 #include "src/core/SettingsManager.h"
 #include "src/core/StorageManager.h"
-#include "src/core/DisplayManager.h"
-#include "src/ui/StatusBar.h"
-#include "src/debug.h"
-#include "src/board_config.h"
+#include "src/core/SysNetworkManager.h"
 #include "src/system_config.h"
-#include <math.h>
+#include "src/ui/StatusBar.h"
+#include "src/ui/Theme.h"
+#include "src/ui/Widgets.h"
 
-// ---------------------------------------------------------------------------
-// Gear icon (defined here so SettingsApp owns it)
-// ---------------------------------------------------------------------------
-void SettingsApp::drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color) {
-    tft.drawCircle(cx, cy, 5, color);
-    tft.fillCircle(cx, cy, 3, color);
-    for (int a = 0; a < 360; a += 45) {
-        float rad = (float)a * (float)M_PI / 180.0f;
-        tft.drawLine(cx + (int16_t)(cosf(rad) * 6), cy + (int16_t)(sinf(rad) * 6),
-                     cx + (int16_t)(cosf(rad) * 9), cy + (int16_t)(sinf(rad) * 9), color);
-    }
-}
+const AppInfo SettingsApp::_info = { "Setup", ICON_SETUP };
 
-const AppInfo SettingsApp::_info = { 9, "Settings", SettingsApp::drawIcon };
-
-SettingsApp::SettingsApp() {}
-
-void SettingsApp::onCreate() { LOG_INFO("SettingsApp: onCreate"); }
+static const uint8_t BRIGHTNESS[] = { 60, 110, 180, 255 };
+static const struct { uint32_t ms; const char* name; } SLEEP[] = {
+    { 30000, "30 s" }, { 60000, "1 min" }, { 300000, "5 min" }, { 0, "never" },
+};
 
 void SettingsApp::onEnter() {
-    _screen      = SettingsScreen::MAIN;
-    _needsRedraw = true;
-    buildMain();
+    open(_returnTo);
+    _returnTo = Page::Main;
 }
 
-void SettingsApp::onExit() { applyAndSave(); }
-
-void SettingsApp::applyAndSave() {
+void SettingsApp::onExit() {
+    _dialog = Dialog();
     SettingsManager::instance().save();
 }
 
-// ---------------------------------------------------------------------------
-// Menu builders
-// ---------------------------------------------------------------------------
-void SettingsApp::buildMain() {
+void SettingsApp::open(Page page) {
+    SettingsManager::instance().save();
+    _page = page;
     _menu.clear();
-    _menu.addItem("Display",  ">");
-    _menu.addItem("Theme",    ">");
-    _menu.addItem("Wi-Fi",    ">");
-    _menu.addItem("Storage",  ">");
-    _menu.addItem("About",    ">");
-    _needsRedraw = true;
+    build();
+    if (page == Page::Main) _menu.setSelected(_mainRow);
 }
 
-void SettingsApp::buildDisplay() {
-    auto& s = SettingsManager::instance();
-    char brightStr[8];
-    snprintf(brightStr, sizeof(brightStr), "%d%%",
-             (int)(s.getBrightness() * 100 / 255));
-    _menu.clear();
-    _menu.addItem("Brightness", brightStr);
-    _menu.addItem("Animations", s.getAnimations() ? "ON" : "OFF");
-    _menu.addItem("< Back",     "");
-    _needsRedraw = true;
-}
+void SettingsApp::build() {
+    SettingsManager& s = SettingsManager::instance();
+    StorageManager&  card = StorageManager::instance();
+    static const char* const wifiStates[] = { "off", "waiting", "connecting", "connected", "setup" };
+    _menu.rebuild();
 
-void SettingsApp::buildTheme() {
-    ThemeId cur = SettingsManager::instance().getTheme();
-    _menu.clear();
-    _menu.addItem("Dark",   cur == ThemeId::DARK  ? "*" : " ");
-    _menu.addItem("Light",  cur == ThemeId::LIGHT ? "*" : " ");
-    _menu.addItem("Cyber",  cur == ThemeId::CYBER ? "*" : " ");
-    _menu.addItem("< Back", "");
-    _needsRedraw = true;
-}
+    switch (_page) {
+        case Page::Main:
+            for (const char* name : { "Screen", "Colours", "Wi-Fi", "Storage", "About" }) _menu.addItem(name, ">");
+            break;
 
-void SettingsApp::buildWifi() {
-    auto& s = SettingsManager::instance();
-    _menu.clear();
-    _menu.addItem("Wi-Fi", s.getWifiEnabled() ? "ON" : "OFF");
-    _menu.addItem("Network", s.getWifiSSID().isEmpty() ? "---" : s.getWifiSSID().c_str());
-    _menu.addItem("< Back", "");
-    _needsRedraw = true;
-}
+        case Page::Screen: {
+            const char* sleep = "custom";
+            for (auto& option : SLEEP) if (option.ms == s.getSleepTimeout()) sleep = option.name;
+            _menu.addItem("Brightness", String((s.getBrightness() * 100 + 127) / 255) + " %");
+            _menu.addItem("Screen off", sleep);
+            _menu.addItem("Turn picture", String(s.getRotation() * 90) + " deg");
+            break;
+        }
+        case Page::Colours: {
+            const char* names[] = { "Dark", "Light", "Cyber" };
+            for (int i = 0; i < 3; i++) _menu.addItem(names[i], s.getTheme() == (ThemeId)i ? "in use" : "");
+            break;
+        }
+        case Page::Wifi:
+            _menu.addItem("Wi-Fi", s.getWifiEnabled() ? "on" : "off");
+            _menu.addItem(s.getWifiSSID().isEmpty() ? String("No network yet") : s.getWifiSSID(),
+                          s.getWifiSSID().isEmpty() ? "" : wifiStates[(int)SysNetworkManager::instance().getState()]);
+            _menu.addItem("Set up by phone", ">");
+            if (!s.getWifiSSID().isEmpty()) _menu.addItem("Forget network");
+            break;
 
-void SettingsApp::buildStorage() {
-    auto& st = StorageManager::instance();
-    _menu.clear();
-    if (st.isAvailable()) {
-        char buf[12];
-        snprintf(buf, sizeof(buf), "%lu MB", (unsigned long)st.cardSizeMB());
-        _menu.addItem("SD Card", buf);
-        snprintf(buf, sizeof(buf), "%lu MB", (unsigned long)(st.usedBytes() / (1024*1024)));
-        _menu.addItem("Used",    buf);
-        snprintf(buf, sizeof(buf), "%lu MB", (unsigned long)(st.freeBytes() / (1024*1024)));
-        _menu.addItem("Free",    buf);
-    } else {
-        _menu.addItem("SD Card", "None");
+        case Page::Storage:
+            _menu.addItem("SD card", card.isAvailable() ? String(card.cardSizeMB()) + " MB" : String("none"));
+            if (card.isAvailable()) {
+                _menu.addItem("Used", String(card.usedMB()) + " MB");
+                _menu.addItem("Free", String(card.freeMB()) + " MB");
+            }
+            _menu.addItem("Look for a card");
+            break;
+
+        case Page::About: break;
     }
-    _menu.addItem("< Back", "");
-    _needsRedraw = true;
 }
 
-// ---------------------------------------------------------------------------
-// update / render
-// ---------------------------------------------------------------------------
-void SettingsApp::update(uint32_t /*deltaMs*/) {
-    StatusBar::instance().update();
-    if (StatusBar::instance().isDirty()) _needsRedraw = true;
+void SettingsApp::select(uint8_t row) {
+    SettingsManager& s = SettingsManager::instance();
+    switch (_page) {
+        case Page::Main:
+            _mainRow = row;
+            open((Page)(row + 1));
+            return;
+
+        case Page::Screen:
+            if (row == 0) {
+                uint8_t next = BRIGHTNESS[0];
+                for (uint8_t value : BRIGHTNESS) if (value > s.getBrightness()) { next = value; break; }
+                s.setBrightness(next);
+                DisplayManager::instance().setBrightness(next);
+            } else if (row == 1) {
+                size_t i = 0;
+                while (i < 4 && SLEEP[i].ms != s.getSleepTimeout()) i++;
+                s.setSleepTimeout(SLEEP[(i + 1) % 4].ms);
+            } else {
+                s.setRotation((s.getRotation() + 1) % 4);
+                DisplayManager::instance().setRotation(s.getRotation());
+            }
+            break;
+
+        case Page::Colours:
+            s.setTheme((ThemeId)row);
+            Theme::instance().setTheme((ThemeId)row);
+            break;
+
+        case Page::Wifi:
+            if (row == 0) {
+                s.setWifiEnabled(!s.getWifiEnabled());
+                SysNetworkManager::instance().apply();
+            } else if (row == 2) {
+                _returnTo = Page::Wifi;
+                AppManager::instance().launchApp(&SetupApp::instance());
+                return;
+            } else if (row == 3) {
+                _dialog.ask("Forget it?", "Network and password", "Forget");
+            }
+            break;
+
+        case Page::Storage:
+            if (row == _menu.getCount() - 1) {
+                NotificationManager::instance().push(StorageManager::instance().remount() ? "SD card found" : "No SD card found");
+                _menu.clear();
+            }
+            break;
+
+        case Page::About:
+            _dialog.ask("Reset all?", "Settings and Wi-Fi", "Reset");
+            break;
+    }
+    build();
+}
+
+void SettingsApp::confirmed() {
+    SettingsManager& s = SettingsManager::instance();
+    if (_page == Page::Wifi) {
+        s.setWifiCredentials("", "");
+        NotificationManager::instance().push("Network forgotten");
+    } else {
+        s.resetToDefaults();
+        Theme::instance().setTheme(s.getTheme());
+        DisplayManager::instance().setRotation(s.getRotation());
+        DisplayManager::instance().setBrightness(s.getBrightness());
+        NotificationManager::instance().push("Settings reset");
+    }
+    s.save();
+    SysNetworkManager::instance().apply();
+    build();
+}
+
+void SettingsApp::update(uint32_t deltaMs) {
+    _tick += deltaMs;
+    if (_tick < 500) return;
+    _tick = 0;
+    if (_page == Page::Wifi) build();           // the state of the connection changes by itself
+}
+
+void SettingsApp::handleInput(AppEvent event) {
+    if (_dialog.isOpen()) {
+        if (_dialog.handle(event)) confirmed();
+    } else if (event == AppEvent::BTN_SELECT_LONG) {
+        open(Page::Main);
+    } else if (_page == Page::About) {
+        if (event == AppEvent::BTN_SELECT_SHORT) select(0);
+    } else if (!_menu.handle(event) && event == AppEvent::BTN_SELECT_SHORT) {
+        select(_menu.getSelected());
+    }
 }
 
 void SettingsApp::render(TFT_eSPI& tft) {
-    StatusBar::instance().render(tft);
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
+    static const char* const titles[] = { "Setup", "Screen", "Colours", "Wi-Fi", "Storage", "About" };
+    StatusBar::render(tft);
+    Widgets::drawHeader(tft, titles[(int)_page]);
+    if (_page == Page::About) drawAbout(tft);
+    else _menu.render(tft);
+    _dialog.render(tft);
+}
 
+void SettingsApp::drawAbout(TFT_eSPI& tft) {
     const ThemeColors& c = Theme::instance().colors();
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
-
-    if (_screen == SettingsScreen::ABOUT) {
-        renderHeader(tft, "About");
-        renderAbout(tft);
-        return;
+    const uint32_t minutes = millis() / 60000;
+    const String rows[][2] = {
+        { "PocketOS", POCKETOS_VERSION },
+        { "Chip", String(ESP.getChipModel()) },
+        { "Speed", String(ESP.getCpuFreqMHz()) + " MHz" },
+        { "Free memory", String(ESP.getFreeHeap() / 1024) + " KB" },
+        { "Flash", String(ESP.getFlashChipSize() / 1048576) + " MB" },
+        { "Running for", minutes < 60 ? String(minutes) + " min" : String(minutes / 60) + " h " + String(minutes % 60) + " min" },
+    };
+    int16_t y = BODY_TOP + 5;
+    for (auto& row : rows) {
+        tft.setTextColor(c.textMuted);
+        tft.drawString(row[0], 6, y, 1);
+        tft.setTextColor(c.text);
+        tft.drawString(row[1], SCREEN_WIDTH - 6 - row[1].length() * 6, y, 1);
+        y += 12;
     }
-
-    const char* titles[] = { "Settings","Display","Theme","Wi-Fi","Storage","About" };
-    renderHeader(tft, titles[(uint8_t)_screen]);
-
-    // Menu starts below header
-    _menu.render(tft, STATUS_BAR_HEIGHT + 19, CONTENT_HEIGHT - 19);
-}
-
-void SettingsApp::renderHeader(TFT_eSPI& tft, const char* title) {
-    const ThemeColors& c = Theme::instance().colors();
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 18, c.surface);
-    tft.setTextColor(c.text);
-    int16_t tw = tft.textWidth(title, 2);
-    tft.drawString(title, (SCREEN_WIDTH - tw) / 2, STATUS_BAR_HEIGHT + 2, 2);
-    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 17, SCREEN_WIDTH, c.border);
-}
-
-void SettingsApp::renderAbout(TFT_eSPI& tft) {
-    const ThemeColors& c = Theme::instance().colors();
-    int16_t y = STATUS_BAR_HEIGHT + 22;
-    char buf[32];
-
-    snprintf(buf, sizeof(buf), "PocketOS v%d.%d.%d",
-             POCKETOS_VERSION_MAJOR, POCKETOS_VERSION_MINOR, POCKETOS_VERSION_PATCH);
-    tft.setTextColor(c.primary);
-    tft.drawString(buf, 4, y, 1); y += 12;
-
     tft.setTextColor(c.textMuted);
-    snprintf(buf, sizeof(buf), "ESP32-S3  %lu MHz",
-             (unsigned long)(ESP.getCpuFreqMHz()));
-    tft.drawString(buf, 4, y, 1); y += 11;
-
-    snprintf(buf, sizeof(buf), "Heap: %lu KB",
-             (unsigned long)(ESP.getFreeHeap() / 1024));
-    tft.drawString(buf, 4, y, 1); y += 11;
-
-    snprintf(buf, sizeof(buf), "PSRAM: %lu KB",
-             (unsigned long)(ESP.getFreePsram() / 1024));
-    tft.drawString(buf, 4, y, 1); y += 11;
-
-    snprintf(buf, sizeof(buf), "Flash: %lu KB",
-             (unsigned long)(ESP.getFlashChipSize() / 1024));
-    tft.drawString(buf, 4, y, 1); y += 11;
-
-    snprintf(buf, sizeof(buf), "Up: %lus", (unsigned long)(millis() / 1000));
-    tft.drawString(buf, 4, y, 1);
-
-    tft.setTextColor(c.textDisabled);
-    const char* hint = "SEL = Back";
-    tft.drawString(hint, (SCREEN_WIDTH - tft.textWidth(hint, 1)) / 2,
-                   SCREEN_HEIGHT - 11, 1);
-}
-
-// ---------------------------------------------------------------------------
-// Input dispatch
-// ---------------------------------------------------------------------------
-void SettingsApp::handleInput(AppEvent e) {
-    switch (_screen) {
-        case SettingsScreen::MAIN:         handleMain(e);    break;
-        case SettingsScreen::DISPLAY_MENU: handleDisplay(e); break;
-        case SettingsScreen::THEME_SELECT: handleTheme(e);   break;
-        case SettingsScreen::WIFI:         handleWifi(e);    break;
-        case SettingsScreen::STORAGE:      handleStorage(e); break;
-        case SettingsScreen::ABOUT:        handleAbout(e);   break;
-    }
-}
-
-void SettingsApp::handleMain(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:   _menu.selectPrev(); _needsRedraw = true; break;
-        case AppEvent::BTN_DOWN_SHORT: _menu.selectNext(); _needsRedraw = true; break;
-        case AppEvent::BTN_SELECT_SHORT:
-            switch (_menu.getSelected()) {
-                case 0: _screen = SettingsScreen::DISPLAY_MENU; buildDisplay(); break;
-                case 1: _screen = SettingsScreen::THEME_SELECT; buildTheme();   break;
-                case 2: _screen = SettingsScreen::WIFI;         buildWifi();    break;
-                case 3: _screen = SettingsScreen::STORAGE;      buildStorage(); break;
-                case 4: _screen = SettingsScreen::ABOUT; _needsRedraw = true;  break;
-            }
-            break;
-        default: break;
-    }
-}
-
-void SettingsApp::handleDisplay(AppEvent e) {
-    auto& s = SettingsManager::instance();
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:   _menu.selectPrev(); _needsRedraw = true; break;
-        case AppEvent::BTN_DOWN_SHORT: _menu.selectNext(); _needsRedraw = true; break;
-        case AppEvent::BTN_SELECT_SHORT:
-            switch (_menu.getSelected()) {
-                case 0: {
-                    // Cycle brightness presets
-                    uint8_t br = s.getBrightness();
-                    br = (br < 80) ? 120 : (br < 150) ? 180 :
-                         (br < 210) ? 230 : (br < 252) ? 255 : 60;
-                    s.setBrightness(br);
-                    DisplayManager::instance().setBrightness(br);
-                    buildDisplay();
-                    break;
-                }
-                case 1:
-                    s.setAnimations(!s.getAnimations());
-                    buildDisplay();
-                    break;
-                case 2:
-                    _screen = SettingsScreen::MAIN; buildMain();
-                    break;
-            }
-            break;
-        default: break;
-    }
-}
-
-void SettingsApp::handleTheme(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:   _menu.selectPrev(); _needsRedraw = true; break;
-        case AppEvent::BTN_DOWN_SHORT: _menu.selectNext(); _needsRedraw = true; break;
-        case AppEvent::BTN_SELECT_SHORT: {
-            uint8_t sel = _menu.getSelected();
-            if (sel <= 2) {
-                ThemeId id = (ThemeId)sel;
-                SettingsManager::instance().setTheme(id);
-                Theme::instance().setTheme(id);
-                buildTheme();       // Rebuild with updated * marker
-                _needsRedraw = true;
-            } else {
-                _screen = SettingsScreen::MAIN; buildMain();
-            }
-            break;
-        }
-        default: break;
-    }
-}
-
-void SettingsApp::handleWifi(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:   _menu.selectPrev(); _needsRedraw = true; break;
-        case AppEvent::BTN_DOWN_SHORT: _menu.selectNext(); _needsRedraw = true; break;
-        case AppEvent::BTN_SELECT_SHORT: {
-            uint8_t sel = _menu.getSelected();
-            if (sel == 0) {
-                bool en = !SettingsManager::instance().getWifiEnabled();
-                SettingsManager::instance().setWifiEnabled(en);
-                buildWifi();
-            } else if (sel == _menu.getCount() - 1) {
-                _screen = SettingsScreen::MAIN; buildMain();
-            }
-            break;
-        }
-        default: break;
-    }
-}
-
-void SettingsApp::handleStorage(AppEvent e) {
-    switch (e) {
-        case AppEvent::BTN_UP_SHORT:   _menu.selectPrev(); _needsRedraw = true; break;
-        case AppEvent::BTN_DOWN_SHORT: _menu.selectNext(); _needsRedraw = true; break;
-        case AppEvent::BTN_SELECT_SHORT:
-            if (_menu.getSelected() == _menu.getCount() - 1) {
-                _screen = SettingsScreen::MAIN; buildMain();
-            }
-            break;
-        default: break;
-    }
-}
-
-void SettingsApp::handleAbout(AppEvent e) {
-    if (e == AppEvent::BTN_SELECT_SHORT) {
-        _screen = SettingsScreen::MAIN; buildMain();
-    }
+    Widgets::drawCentered(tft, "SELECT: reset all", SCREEN_HEIGHT - 12, 1);
 }

@@ -1,46 +1,31 @@
 #pragma once
-// =============================================================================
-// TextViewer.h — Memory-safe text file viewer
-//
-// Streams text line-by-line from the SD card. Supports scrolling up and down.
-// Caches file offsets for fast scrolling without holding the entire file in RAM.
-// =============================================================================
+// TextViewer.h: reads a text file page by page. Long lines are wrapped between words.
 
-#include <TFT_eSPI.h>
 #include <Arduino.h>
-#include "src/core/StorageManager.h"
+#include <TFT_eSPI.h>
+#include <FS.h>
+#include <vector>
+#include "src/apps/App.h"
+#include "src/board_config.h"
 
 class TextViewer {
 public:
-    TextViewer() = default;
-
-    // Open a file for viewing (must be a valid text file)
-    bool open(const char* path);
+    bool open(const char* path);        // false when the file is missing or is not text
     void close();
-
-    void update(uint32_t deltaMs) {}
-    void render(TFT_eSPI& tft, bool forceRedraw);
-
-    // Scroll up/down by lines
-    void scrollUp();
-    void scrollDown();
-
-    bool isOpen() const { return _file; }
-
-    static constexpr uint8_t LINES_PER_PAGE = 10;
-    static constexpr uint8_t CHARS_PER_LINE = 21; // 128 / 6 (font 1 width) = 21.3
+    void handle(AppEvent event);        // UP and DOWN turn the page
+    void render(TFT_eSPI& tft);
 
 private:
-    void readCurrentPage();
-    void buildLineCache();
+    static constexpr int    COLUMNS  = (SCREEN_WIDTH - 4) / 6;
+    static constexpr int    ROWS     = BODY_HEIGHT / 9;
+    static constexpr size_t MAX_ROWS = 4000;                // about 80,000 letters
 
-    File     _file;
-    char     _path[64] = "";
-    
-    char     _lineBuf[LINES_PER_PAGE][CHARS_PER_LINE + 1];
-    uint32_t _lineOffsets[256]; // Cache up to 256 lines (sufficient for basic files)
-    
-    uint16_t _totalLines   = 0;
-    uint16_t _currentLine  = 0; // The top visible line
-    bool     _needsRead    = true;
+    bool findRows();
+    void readPage();
+
+    File                  _file;
+    String                _title;
+    std::vector<uint32_t> _rows;        // where each row on the screen starts in the file
+    size_t                _top = 0;     // first row of the page
+    String                _page[ROWS];
 };

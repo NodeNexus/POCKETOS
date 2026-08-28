@@ -1,6 +1,10 @@
 #include "src/core/StorageManager.h"
 #include "src/debug.h"
 #include "src/system_config.h"
+#include <TFT_eSPI.h>
+#include <algorithm>
+
+static constexpr uint64_t MB = 1024ULL * 1024ULL;
 
 StorageManager& StorageManager::instance() {
     static StorageManager inst;
@@ -8,27 +12,16 @@ StorageManager& StorageManager::instance() {
 }
 
 bool StorageManager::init() {
-    LOG_INFO("StorageManager: mounting SD (CS=%d)", PIN_SD_CS);
-
-    // SD.begin() uses the default SPI instance shared with TFT.
-    // Separate CS pins ensure the TFT and SD are never selected simultaneously.
-    if (!SD.begin(PIN_SD_CS)) {
-        _status = SDStatus::NOT_PRESENT;
-        LOG_WARN("StorageManager: SD not found or mount failed");
+    // The display library has already started the SPI bus with the pins from tft_setup.h.
+    _available = SD.begin(PIN_SD_CS, TFT_eSPI::getSPIinstance()) && SD.cardType() != CARD_NONE;
+    if (!_available) {
+        LOG_WARN("No SD card");
         return false;
     }
-
-    if (SD.cardType() == CARD_NONE) {
-        _status = SDStatus::NOT_PRESENT;
-        LOG_WARN("StorageManager: no card detected");
-        return false;
+    for (const char* folder : { SD_POCKETOS_DIR, SD_PHOTOS_DIR, SD_SAVES_DIR }) {
+        if (!SD.exists(folder)) SD.mkdir(folder);
     }
-
-    _status = SDStatus::OK;
-    LOG_INFO("StorageManager: SD OK  type=%d  size=%lu MB",
-             SD.cardType(), (unsigned long)cardSizeMB());
-
-    ensureDirectories();
+    LOG_INFO("SD card, %lu MB", (unsigned long)cardSizeMB());
     return true;
 }
 
@@ -38,100 +31,56 @@ bool StorageManager::remount() {
 }
 
 bool StorageManager::readFile(const char* path, String& out) {
-    if (!isAvailable()) { LOG_WARN("SD read skipped — not available"); return false; }
-    File f = SD.open(path, FILE_READ);
-    if (!f) { LOG_WARN("StorageManager: cannot open '%s'", path); return false; }
-    out = f.readString();
-    f.close();
+    File file = openFile(path);
+    if (!file || file.isDirectory()) return false;
+    out = file.readString();
+    file.close();
     return true;
 }
 
-bool StorageManager::writeFile(const char* path, const char* content, bool append) {
-    if (!isAvailable()) { LOG_WARN("SD write skipped — not available"); return false; }
-    const char* mode = append ? FILE_APPEND : FILE_WRITE;
-    File f = SD.open(path, mode);
-    if (!f) { LOG_WARN("StorageManager: cannot open '%s' for write", path); return false; }
-    f.print(content);
-    f.close();
-    return true;
+bool StorageManager::writeFile(const char* path, const String& content) {
+    if (!_available) return false;
+    File file = SD.open(path, FILE_WRITE);
+    if (!file) { LOG_WARN("Cannot write %s", path); return false; }
+    const bool complete = file.print(content) == content.length();
+    file.close();
+    return complete;
 }
 
 bool StorageManager::fileExists(const char* path) {
-    return isAvailable() && SD.exists(path);
+    return _available && SD.exists(path);
 }
 
-bool StorageManager::deleteFile(const char* path) {
-    return isAvailable() && SD.remove(path);
+File StorageManager::openFile(const char* path) {
+    if (!fileExists(path)) return File();
+    return SD.open(path, FILE_READ);
 }
 
-bool StorageManager::createDir(const char* path) {
-    if (!isAvailable()) return false;
-    if (SD.exists(path)) return true;
-    return SD.mkdir(path);
-}
-
-File StorageManager::openFile(const char* path, const char* mode) {
-    if (!isAvailable()) return File();
-    return SD.open(path, mode);
-}
-
-bool StorageManager::listDir(const char* path, FileInfo* outArray, uint16_t maxItems, uint16_t& outCount) {
-    outCount = 0;
-    if (!isAvailable() || !outArray || maxItems == 0) return false;
-
+uint16_t StorageManager::listDir(const char* path, FileInfo* out, uint16_t maxItems) {
+    if (!_available) return 0;
     File dir = SD.open(path);
-    if (!dir || !dir.isDirectory()) {
-        if (dir) dir.close();
-        return false;
+    if (!dir || !dir.isDirectory()) return 0;
+
+    uint16_t count = 0;
+    for (File file = dir.openNextFile(); file && count < maxItems; file = dir.openNextFile()) {
+        const char* name  = file.name();
+        const char* slash = strrchr(name, '/');
+        if (slash) name = slash + 1;
+        if (name[0] == '.') continue;                       // hidden files of other systems
+        FileInfo& info = out[count++];
+        strlcpy(info.name, name, sizeof(info.name));
+        info.isDirectory = file.isDirectory();
+        info.size        = file.size();
     }
-
-    File file = dir.openNextFile();
-    while (file && outCount < maxItems) {
-        // Strip the path to get just the filename
-        const char* fullName = file.name();
-        const char* baseName = strrchr(fullName, '/');
-        if (baseName) baseName++; // Skip the slash
-        else baseName = fullName;
-
-        strncpy(outArray[outCount].name, baseName, sizeof(outArray[outCount].name) - 1);
-        outArray[outCount].name[sizeof(outArray[outCount].name) - 1] = '\0';
-        outArray[outCount].isDirectory = file.isDirectory();
-        outArray[outCount].size = file.size();
-
-        outCount++;
-        file.close();
-        file = dir.openNextFile();
-    }
-    
-    if (file) file.close();
     dir.close();
-    return true;
+
+    std::sort(out, out + count, [](const FileInfo& a, const FileInfo& b) {
+        if (a.isDirectory != b.isDirectory) return a.isDirectory;
+        return strcasecmp(a.name, b.name) < 0;
+    });
+    return count;
 }
 
-uint64_t StorageManager::totalBytes()  const { return isAvailable() ? SD.totalBytes() : 0; }
-uint64_t StorageManager::usedBytes()   const { return isAvailable() ? SD.usedBytes()  : 0; }
-uint64_t StorageManager::freeBytes()   const {
-    if (!isAvailable()) return 0;
-    uint64_t t = SD.totalBytes(), u = SD.usedBytes();
-    return (u < t) ? (t - u) : 0;
-}
-uint32_t StorageManager::cardSizeMB()  const {
-    return isAvailable() ? (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL)) : 0;
-}
-
-void StorageManager::ensureDirectories() {
-    static const char* dirs[] = {
-        SD_POCKETOS_DIR, SD_CONFIG_DIR, SD_SAVES_DIR,
-        SD_PHOTOS_DIR,   SD_MUSIC_DIR,  SD_LOGS_DIR,
-        SD_CACHE_DIR,    nullptr
-    };
-    for (int i = 0; dirs[i]; i++) {
-        if (!SD.exists(dirs[i])) {
-            if (SD.mkdir(dirs[i])) {
-                LOG_DEBUG("SD: created %s", dirs[i]);
-            } else {
-                LOG_WARN("SD: failed to create %s", dirs[i]);
-            }
-        }
-    }
-}
+uint32_t StorageManager::cardSizeMB() const { return _available ? SD.cardSize() / MB : 0; }
+uint32_t StorageManager::usedMB()     const { return _available ? SD.usedBytes() / MB : 0; }
+uint32_t StorageManager::freeMB()     const { return _available ? (SD.totalBytes() - SD.usedBytes()) / MB : 0; }

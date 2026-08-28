@@ -1,98 +1,50 @@
 #include "src/ui/Menu.h"
+#include "src/board_config.h"
+#include "src/ui/TextUtils.h"
+#include "src/ui/Theme.h"
 #include "src/ui/Widgets.h"
-#include <string.h>
 
-Menu::Menu() { clear(); }
+static constexpr uint8_t ROWS = BODY_HEIGHT / MENU_ROW_H;
 
-void Menu::clear() {
-    memset(_items, 0, sizeof(_items));
-    _count = _selected = _scrollOffset = 0;
+void Menu::clear() { _count = _selected = _top = 0; }
+
+void Menu::rebuild() { _count = 0; }
+
+void Menu::addItem(const String& label, const String& value) {
+    if (_count >= MENU_MAX_ITEMS) return;
+    Item& item = _items[_count++];
+    strlcpy(item.label, toPlainText(label.c_str()).c_str(), sizeof(item.label));
+    strlcpy(item.value, value.c_str(), sizeof(item.value));
 }
 
-bool Menu::addItem(const char* label, const char* value, bool enabled) {
-    if (_count >= MENU_MAX_ITEMS) return false;
-    strncpy(_items[_count].label, label, sizeof(_items[_count].label) - 1);
-    strncpy(_items[_count].value, value, sizeof(_items[_count].value) - 1);
-    _items[_count].enabled = enabled;
-    _count++;
+bool Menu::handle(AppEvent event) {
+    if (!isUp(event) && !isDown(event)) return false;
+    if (_count) _selected = (_selected + (isDown(event) ? 1 : _count - 1)) % _count;
     return true;
 }
 
-void Menu::updateValue(uint8_t index, const char* value) {
-    if (index < _count)
-        strncpy(_items[index].value, value, sizeof(_items[index].value) - 1);
-}
-
-void Menu::selectNext() {
-    if (!_count) return;
-    _selected = (_selected + 1) % _count;
-    int16_t vis = (CONTENT_HEIGHT - 4) / MENU_ROW_H;
-    ensureVisible(vis);
-}
-
-void Menu::selectPrev() {
-    if (!_count) return;
-    _selected = _selected ? _selected - 1 : _count - 1;
-    int16_t vis = (CONTENT_HEIGHT - 4) / MENU_ROW_H;
-    ensureVisible(vis);
-}
-
-void Menu::setSelected(uint8_t index) {
-    if (index < _count) {
-        _selected = index;
-        int16_t vis = (CONTENT_HEIGHT - 4) / MENU_ROW_H;
-        ensureVisible(vis);
-    }
-}
-
-void Menu::ensureVisible(int16_t visibleRows) {
-    if (_selected < _scrollOffset)
-        _scrollOffset = _selected;
-    else if (_selected >= _scrollOffset + visibleRows)
-        _scrollOffset = _selected - visibleRows + 1;
-}
-
-void Menu::render(TFT_eSPI& tft, int16_t startY, int16_t height) {
+void Menu::render(TFT_eSPI& tft) {
     const ThemeColors& c = Theme::instance().colors();
-    int16_t visibleRows  = height / MENU_ROW_H;
-    ensureVisible(visibleRows);
+    if (_selected >= _count) _selected = _count ? _count - 1 : 0;
+    if (_selected < _top) _top = _selected;
+    if (_selected >= _top + ROWS) _top = _selected - ROWS + 1;
+    if (_top + ROWS > _count) _top = _count > ROWS ? _count - ROWS : 0;
 
-    for (int16_t i = 0; i < visibleRows; i++) {
-        uint8_t idx = _scrollOffset + (uint8_t)i;
-        if (idx >= _count) break;
-
-        const MenuItem& item  = _items[idx];
-        int16_t  rowY         = startY + i * MENU_ROW_H;
-        bool     sel          = (idx == _selected);
-
-        // Row background
-        if (sel) {
-            tft.fillRoundRect(2, rowY, SCREEN_WIDTH - 4, MENU_ROW_H - 2,
-                              3, c.selection);
-            // Left accent bar
-            tft.fillRect(2, rowY, 3, MENU_ROW_H - 2, c.selectionBorder);
+    const bool scrolls = _count > ROWS;
+    const int16_t right = SCREEN_WIDTH - (scrolls ? 6 : 3);
+    for (uint8_t i = 0; i < ROWS && _top + i < _count; i++) {
+        const Item&   item = _items[_top + i];
+        const bool    selected = _top + i == _selected;
+        const int16_t y = BODY_TOP + 2 + i * MENU_ROW_H;
+        if (selected) {
+            tft.fillRoundRect(2, y, right - 2, MENU_ROW_H - 2, 3, c.selection);
+            tft.fillRect(2, y, 3, MENU_ROW_H - 2, c.selectionBorder);
         }
-
-        // Label
-        uint16_t labelColor = item.enabled
-            ? (sel ? c.text : c.text)
-            : c.textDisabled;
-        tft.setTextColor(labelColor);
-        tft.drawString(item.label, 10, rowY + (MENU_ROW_H - 8) / 2, 1);
-
-        // Right-aligned value
-        if (item.value[0]) {
-            tft.setTextColor(sel ? c.primary : c.textMuted);
-            int16_t vw = tft.textWidth(item.value, 1);
-            tft.drawString(item.value, SCREEN_WIDTH - vw - 6,
-                           rowY + (MENU_ROW_H - 8) / 2, 1);
-        }
+        const int16_t valueWidth = tft.textWidth(item.value, 1);
+        tft.setTextColor(c.text);
+        tft.drawString(fitText(item.label, right - 14 - (valueWidth ? valueWidth + 6 : 0)), 9, y + 4, 1);
+        tft.setTextColor(selected ? c.text : c.textMuted);
+        tft.drawString(item.value, right - 5 - valueWidth, y + 4, 1);
     }
-
-    // Scrollbar
-    if (_count > (uint8_t)visibleRows) {
-        Widgets::drawScrollbar(tft, SCREEN_WIDTH - 3, startY, height,
-                               _count, (uint8_t)visibleRows, _scrollOffset,
-                               c.border, c.primary);
-    }
+    if (scrolls) Widgets::drawScrollbar(tft, SCREEN_WIDTH - 3, BODY_TOP + 2, BODY_HEIGHT - 4, _count, ROWS, _top);
 }

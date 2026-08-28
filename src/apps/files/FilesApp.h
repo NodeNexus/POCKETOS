@@ -1,52 +1,33 @@
 #pragma once
-// =============================================================================
-// FilesApp.h — SD Card File Browser
-//
-// Browses the SD card filesystem. Supports entering directories and viewing
-// basic text files.
-// =============================================================================
+// FilesApp.h: walks through the SD card, reads text files and shows photos.
 
 #include "src/apps/App.h"
-#include "src/ui/Menu.h"
 #include "src/apps/files/TextViewer.h"
 #include "src/core/StorageManager.h"
-
-enum class FileScreen : uint8_t {
-    BROWSER = 0,
-    VIEWER
-};
+#include "src/ui/Menu.h"
 
 class FilesApp : public App {
 public:
-    FilesApp();
-
-    const AppInfo& getInfo()             const override { return _info; }
-    void           onCreate()                  override;
-    void           onEnter()                   override;
-    void           update(uint32_t deltaMs)    override;
-    void           render(TFT_eSPI& tft)       override;
-    void           handleInput(AppEvent event) override;
-    void           onExit()                    override;
-
-    static void drawIcon(TFT_eSPI& tft, int16_t cx, int16_t cy, uint16_t color);
+    const AppInfo& getInfo() const override { return _info; }
+    void onEnter() override;
+    void onExit() override { _viewer.close(); }
+    void render(TFT_eSPI& tft) override;
+    void handleInput(AppEvent event) override;
+    bool handlesBack() const override { return _page != Page::List || _path != "/"; }
 
 private:
-    void loadDirectory(const char* path);
-    void enterDirectory(const char* name);
-    void goUpDirectory();
-    
-    void handleBrowserInput(AppEvent e);
-    void handleViewerInput(AppEvent e);
+    enum class Page : uint8_t { List, Text, Photo };
 
-    Menu           _menu;
-    FileScreen     _screen      = FileScreen::BROWSER;
-    bool           _needsRedraw = true;
-    
-    char           _currentPath[64] = "/";
-    FileInfo       _files[32]; // Max 32 items per folder to save RAM
-    uint16_t       _fileCount   = 0;
-    
-    TextViewer     _viewer;
+    void   openFolder(const String& path, const char* select = nullptr);
+    void   openSelected();
+    void   back();
+    String pathOf(const char* name) const { return (_path == "/" ? "/" : _path + "/") + name; }
 
+    Page       _page = Page::List;
+    String     _path = "/";
+    FileInfo   _files[32];
+    uint16_t   _count = 0;
+    Menu       _menu;
+    TextViewer _viewer;
     static const AppInfo _info;
 };

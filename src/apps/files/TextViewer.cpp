@@ -1,135 +1,95 @@
 #include "src/apps/files/TextViewer.h"
 #include "src/core/StorageManager.h"
+#include "src/ui/TextUtils.h"
 #include "src/ui/Theme.h"
-#include "src/ui/StatusBar.h"
-#include "src/board_config.h"
+#include "src/ui/Widgets.h"
 
 bool TextViewer::open(const char* path) {
     close();
     _file = StorageManager::instance().openFile(path);
-    if (!_file) return false;
-
-    strncpy(_path, path, sizeof(_path) - 1);
-    _currentLine = 0;
-    _needsRead   = true;
-    
-    buildLineCache();
+    if (!_file || !findRows()) { close(); return false; }
+    const char* slash = strrchr(path, '/');
+    _title = toPlainText(slash ? slash + 1 : path);
+    _top   = 0;
+    readPage();
     return true;
 }
 
 void TextViewer::close() {
-    if (_file) {
-        _file.close();
-    }
-    _path[0] = '\0';
+    if (_file) _file.close();
+    _file = File();
+    _rows.clear();
+    _rows.shrink_to_fit();
 }
 
-void TextViewer::buildLineCache() {
-    _totalLines = 0;
-    if (!_file) return;
+// Goes through the file once and notes where each row begins.
+bool TextViewer::findRows() {
+    uint8_t  buffer[256];
+    uint32_t offset = 0, afterSpace = 0;                    // afterSpace: 0 means no space in this row yet
+    int      column = 0, columnAfterSpace = 0;
 
-    _file.seek(0);
-    _lineOffsets[0] = 0;
-    
-    uint32_t offset = 0;
-    while (_file.available() && _totalLines < 255) {
-        char c = _file.read();
-        offset++;
-        if (c == '\n') {
-            _totalLines++;
-            _lineOffsets[_totalLines] = offset;
-        }
-    }
-    // If file doesn't end with newline, count the last line
-    if (offset > 0 && _lineOffsets[_totalLines] != offset) {
-        _totalLines++;
-    }
-}
-
-void TextViewer::readCurrentPage() {
-    if (!_file || !_needsRead) return;
-    
-    // Clear buffer
-    for (int i = 0; i < LINES_PER_PAGE; i++) {
-        _lineBuf[i][0] = '\0';
-    }
-
-    if (_currentLine >= _totalLines) return;
-
-    _file.seek(_lineOffsets[_currentLine]);
-    
-    for (int i = 0; i < LINES_PER_PAGE && _file.available(); i++) {
-        int charIdx = 0;
-        while (_file.available() && charIdx < CHARS_PER_LINE) {
-            char c = _file.read();
-            if (c == '\r') continue;
-            if (c == '\n') break;
-            // Simple tab to space conversion
-            if (c == '\t') c = ' ';
-            _lineBuf[i][charIdx++] = c;
-        }
-        _lineBuf[i][charIdx] = '\0';
-        
-        // If we hit the char limit, consume rest of line to avoid wrapping issues for now
-        // (A more advanced viewer would wrap, but we'll just truncate for simplicity)
-        if (charIdx == CHARS_PER_LINE) {
-            while (_file.available()) {
-                char c = _file.read();
-                if (c == '\n') break;
+    _rows.push_back(0);
+    while (int count = _file.read(buffer, sizeof(buffer))) {
+        if (count < 0) break;
+        for (int i = 0; i < count; i++, offset++) {
+            const uint8_t c = buffer[i];
+            if (c == 0) return false;                       // not a text file
+            if (_rows.size() >= MAX_ROWS) return true;
+            if (c == '\r' || (c & 0xC0) == 0x80) continue;  // the later bytes of a letter like "é"
+            if (c == '\n') {
+                _rows.push_back(offset + 1);
+                column = 0;
+                afterSpace = 0;
+                continue;
             }
+            if (++column > COLUMNS && c != ' ') {
+                if (afterSpace) { _rows.push_back(afterSpace); column -= columnAfterSpace; }
+                else { _rows.push_back(offset); column = 1; }
+                afterSpace = 0;
+            }
+            if (c == ' ' || c == '\t') { afterSpace = offset + 1; columnAfterSpace = column; }
         }
     }
-    _needsRead = false;
+    if (_rows.size() > 1 && _rows.back() == offset) _rows.pop_back();       // the file ends with a new line
+    return true;
 }
 
-void TextViewer::scrollUp() {
-    if (_currentLine > 0) {
-        _currentLine--;
-        _needsRead = true;
+void TextViewer::readPage() {
+    for (int i = 0; i < ROWS; i++) {
+        _page[i] = "";
+        const size_t row = _top + i;
+        if (row >= _rows.size()) continue;
+        const uint32_t start = _rows[row];
+        const uint32_t end   = row + 1 < _rows.size() ? _rows[row + 1] : _file.size();
+        char   raw[COLUMNS * 4 + 4];
+        size_t length = min<size_t>(end - start, sizeof(raw) - 1);
+        _file.seek(start);
+        length = _file.read((uint8_t*)raw, length);
+        raw[length] = '\0';
+        for (char* p = raw; *p; p++) {
+            if (*p == '\n' || *p == '\r') { *p = '\0'; break; }
+            if (*p == '\t') *p = ' ';
+        }
+        _page[i] = toPlainText(raw);
     }
 }
 
-void TextViewer::scrollDown() {
-    if (_totalLines > LINES_PER_PAGE && _currentLine < _totalLines - LINES_PER_PAGE) {
-        _currentLine++;
-        _needsRead = true;
-    }
+void TextViewer::handle(AppEvent event) {
+    const size_t before = _top;
+    if (isDown(event) && _top + ROWS < _rows.size()) _top += ROWS;
+    if (isUp(event)) _top = _top > (size_t)ROWS ? _top - ROWS : 0;
+    if (_top != before) readPage();
 }
 
-void TextViewer::render(TFT_eSPI& tft, bool forceRedraw) {
-    if (!forceRedraw && !_needsRead) return; // Only redraw if scroll happened or forced
-    
-    if (_needsRead) readCurrentPage();
-
+void TextViewer::render(TFT_eSPI& tft) {
     const ThemeColors& c = Theme::instance().colors();
-    
-    // Content background
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, CONTENT_HEIGHT, c.background);
-
-    // Header (file name)
-    tft.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, 14, c.surface);
-    tft.setTextColor(c.primary);
-    
-    // Just show base name
-    const char* baseName = strrchr(_path, '/');
-    baseName = baseName ? baseName + 1 : _path;
-    tft.drawString(baseName, 4, STATUS_BAR_HEIGHT + 2, 1);
-    
-    // Line indicator
-    char ind[16];
-    snprintf(ind, sizeof(ind), "%d/%d", _currentLine + 1, _totalLines);
-    tft.setTextColor(c.textMuted);
-    tft.drawString(ind, SCREEN_WIDTH - tft.textWidth(ind, 1) - 4, STATUS_BAR_HEIGHT + 2, 1);
-    
-    tft.drawFastHLine(0, STATUS_BAR_HEIGHT + 13, SCREEN_WIDTH, c.border);
-
-    // Text area
+    Widgets::drawHeader(tft, "");
+    const String pages = String(_top / ROWS + 1) + "/" + String((_rows.size() + ROWS - 1) / ROWS);
     tft.setTextColor(c.text);
-    int16_t y = STATUS_BAR_HEIGHT + 16;
-    for (int i = 0; i < LINES_PER_PAGE; i++) {
-        if (_lineBuf[i][0] != '\0') {
-            tft.drawString(_lineBuf[i], 2, y, 1);
-        }
-        y += 9;
-    }
+    tft.drawString(fitText(_title, SCREEN_WIDTH - 14 - pages.length() * 6), 4, STATUS_BAR_HEIGHT + 5, 1);
+    tft.setTextColor(c.textMuted);
+    tft.drawString(pages, SCREEN_WIDTH - 4 - pages.length() * 6, STATUS_BAR_HEIGHT + 5, 1);
+
+    tft.setTextColor(c.text);
+    for (int i = 0; i < ROWS; i++) tft.drawString(_page[i], 2, BODY_TOP + 3 + i * 9, 1);
 }
