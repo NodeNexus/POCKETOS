@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketOS by Vaishnav Balpande</title>
+<meta name="description" content="A small operating system for a handheld you can build yourself: an ESP32-S3, a 128 × 128 display and three buttons.">
+<link rel="canonical" href="https://nodenexus.github.io/POCKETOS/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PocketOS by Vaishnav Balpande">
+<meta property="og:description" content="A small operating system for a handheld you can build yourself: an ESP32-S3, a 128 × 128 display and three buttons.">
+<meta property="og:url" content="https://nodenexus.github.io/POCKETOS/">
+<meta property="og:image" content="https://nodenexus.github.io/POCKETOS/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..600&amp;family=Google+Sans+Code:wght@400&amp;display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top wrap">
+<a class="me" href="https://projectsbyvaish.onrender.com"><img src="favicon.svg" alt="" width="34" height="34"><span>Vaishnav Balpande</span></a>
+<nav aria-label="Main"><a class="pill" href="../NodeNexus/">All projects</a><a class="pill dark" href="https://github.com/NodeNexus/POCKETOS">GitHub</a></nav>
+</header>
+<main id="main">
+<div class="hero wrap"><h1>PocketOS</h1><p class="lead">A small operating system for a handheld you can build yourself: an ESP32-S3, a 128 × 128 display and three buttons.</p><div class="actions"><a class="pill dark" href="https://github.com/NodeNexus/POCKETOS">See the code</a><a class="pill" href="#build">Build it yourself</a></div></div>
+<section class="wrap demo-app" id="demo" aria-label="Demo"><div class="frame-bar"><p>This is the real firmware, compiled for your browser. Only the board, the SD card, the Wi-Fi and the Raspberry Pi around it are simulated.</p><a class="pill" href="app/index.html">Open full screen</a></div><iframe class="app-frame" src="app/index.html" title="PocketOS" loading="lazy"></iframe></section>
+<section class="wrap" aria-label="Pictures"><div class="shots"><figure><img src="shots/screens.png" alt="Twelve screens of PocketOS: home, weather, a photo, a Raspberry Pi monitor, four games, clock, calculator, pet and the code for the phone setup" width="1072" height="800" loading="lazy"><figcaption>Twelve real screens, taken from the firmware.</figcaption></figure></div></section>
+<section class="part wrap">
+<div class="side"><h2>What it does</h2></div>
+<div><ul class="lines"><li>Nine apps: games, weather, tools, files, network, photos, a pet, a Raspberry Pi monitor and the setup.</li><li>Four games with best scores: Snake, Pong, Breakout and 2048.</li><li>Joins your Wi-Fi with the help of your phone: scan the code on the screen, fill in one page, done.</li><li>Shows photos and text files from an SD card, and works without one too.</li><li>Draws everything in memory first and sends only the changed dots, so nothing flickers.</li><li>Dims and switches off the screen when you put it down.</li></ul></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Wiring</h2><div><h3>You need</h3><ul><li>Waveshare ESP32-S3-Zero</li><li>1.44&quot; display, 128 × 128, ST7735S</li><li>3 push buttons</li><li>SPI microSD module, optional</li></ul></div></div>
+<div><div class="panel"><table class="wiring"><thead><tr><th scope="col">Part</th><th scope="col">Pin</th><th aria-hidden="true"></th><th scope="col" class="edge">ESP32-S3-Zero</th></tr></thead><tbody><tr><th scope="rowgroup" class="partname" rowspan="6">Display</th><td class="pinname">SDA</td><td class="wire" aria-hidden="true" style="--wire:#c8553d"></td><td class="edge">11</td></tr><tr><td class="pinname">SCL</td><td class="wire" aria-hidden="true" style="--wire:#d39a2c"></td><td class="edge">12</td></tr><tr><td class="pinname">CS</td><td class="wire" aria-hidden="true" style="--wire:#4f8a5b"></td><td class="edge">10</td></tr><tr><td class="pinname">DC</td><td class="wire" aria-hidden="true" style="--wire:#4877a8"></td><td class="edge">9</td></tr><tr><td class="pinname">RST</td><td class="wire" aria-hidden="true" style="--wire:#8a68ae"></td><td class="edge">8</td></tr><tr><td class="pinname">BL<small>dims the backlight</small></td><td class="wire" aria-hidden="true" style="--wire:#7d828a"></td><td class="edge">7</td></tr><tr class="group"><th scope="rowgroup" class="partname" rowspan="4">SD card</th><td class="pinname">MOSI<small>shared with the display</small></td><td class="wire" aria-hidden="true" style="--wire:#c8553d"></td><td class="edge">11</td></tr><tr><td class="pinname">SCK<small>shared with the display</small></td><td class="wire" aria-hidden="true" style="--wire:#d39a2c"></td><td class="edge">12</td></tr><tr><td class="pinname">MISO</td><td class="wire" aria-hidden="true" style="--wire:#4f8a5b"></td><td class="edge">13</td></tr><tr><td class="pinname">CS</td><td class="wire" aria-hidden="true" style="--wire:#4877a8"></td><td class="edge">6</td></tr><tr class="group"><th scope="rowgroup" class="partname" rowspan="3">Buttons</th><td class="pinname">UP<small>other side to GND</small></td><td class="wire" aria-hidden="true" style="--wire:#8a68ae"></td><td class="edge">1</td></tr><tr><td class="pinname">SELECT<small>other side to GND</small></td><td class="wire" aria-hidden="true" style="--wire:#7d828a"></td><td class="edge">2</td></tr><tr><td class="pinname">DOWN<small>other side to GND</small></td><td class="wire" aria-hidden="true" style="--wire:#c8553d"></td><td class="edge">3</td></tr></tbody></table></div><div class="text" style="margin-top:28px"><p>Display to 3V3. SD modules with a voltage regulator need 5 V, plain ones 3.3 V. Join all grounds.</p></div></div>
+</section>
+<section class="part wrap" id="build">
+<div class="side"><h2>Build it</h2><div><h3>Libraries</h3><ul><li>TFT_eSPI 2.5.43</li><li>TJpg_Decoder 1.1.0</li><li>ArduinoJson 7.4.3</li></ul></div></div>
+<div><ol class="steps"><li><div><p>Get the code:</p>
+<pre tabindex="0"><code>git clone https://github.com/NodeNexus/POCKETOS.git
+cd POCKETOS</code></pre>
+</div></li><li><div>Install the three libraries in the Arduino IDE. None of them has to be edited: the display settings are in <code>tft_setup.h</code> next to the sketch.</div></li><li><div>Open <code>POCKETOS.ino</code>, choose the board <strong>Waveshare ESP32-S3-Zero</strong> and upload.</div></li><li><div>Open <strong>Weather</strong>, press SELECT, and scan the code with your phone to set up Wi-Fi and your city.</div></li></ol></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Write an app without the board</h2></div>
+<div><div class="text"><p>The simulator above is part of the repository. It compiles the same source files and libraries as the board does. Write your app, build, and try it in the browser:</p>
+<pre tabindex="0"><code>pip install ziglang==0.17.1
+node simulator/build.mjs
+python -m http.server -d simulator 8000</code></pre>
+<p>The <a href="https://github.com/NodeNexus/POCKETOS/blob/main/docs/APPLICATIONS.md">guide</a> builds a complete small app step by step.</p></div></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Good to know</h2></div>
+<div><ul class="lines"><li>The Wi-Fi password is stored on the board without encryption. <strong>Setup &gt; Wi-Fi &gt; Forget network</strong> removes it.</li><li>Photos saved as &quot;progressive&quot; JPG cannot be shown.</li><li>There is no sound and no battery indicator.</li></ul></div>
+</section>
+<section class="part wrap">
+<div class="side"><h2>Tested</h2></div>
+<div><div class="text"><p>The firmware compiles for the <strong>Waveshare ESP32-S3-Zero</strong> (esp32:esp32 4.0.0) without warnings. In the simulator, 52 tests press the buttons and read the screen like a person: they set up Wi-Fi with a pretend phone, check 18 sums on the calculator, eat 25 apples in Snake, win Pong, clear a wall in Breakout and play 2048 by the rules. This version has not run on the real board yet.</p></div><pre tabindex="0"><code>cd simulator &amp;&amp; node --test</code></pre></div>
+</section>
+</main>
+<footer class="end wrap">
+<a class="next" href="../PiPilot/"><span>Next project</span><b>PiPilot</b></a>
+<p class="base"><a href="https://projectsbyvaish.onrender.com">Portfolio</a><a href="../NodeNexus/">All projects</a><a href="https://github.com/NodeNexus">GitHub</a></p>
+</footer>
+<script>if (new URLSearchParams(location.search).has('shot')) document.documentElement.classList.add('shot');</script>
+
+</body>
+</html>

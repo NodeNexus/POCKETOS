@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketOS simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..600&display=swap">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+<section class="bench" aria-label="The device">
+  <div class="device">
+    <div class="glass"><canvas id="screen" width="128" height="128" role="img" aria-label="Screen of the device"></canvas></div>
+    <div class="keys">
+      <button type="button" data-button="up" aria-label="UP"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button>
+      <button type="button" data-button="select" aria-label="SELECT"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/></svg></button>
+      <button type="button" data-button="down" aria-label="DOWN"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button>
+    </div>
+  </div>
+  <p class="hint">Press the middle button to open and hold it to go back.<span class="keyboard"> On a keyboard: the up and down arrows and Enter.</span></p>
+</section>
+
+<section class="side" aria-label="The world around the device">
+  <div id="phone" hidden>
+    <h2>Your phone</h2>
+    <p id="phone-text">PocketOS has opened its own Wi-Fi. A real phone scans the code on the screen.</p>
+    <button type="button" class="pill dark" id="scan">Scan the code</button>
+    <iframe id="phone-page" title="The setup page from the device" sandbox="allow-scripts allow-forms" hidden></iframe>
+  </div>
+
+  <form id="world">
+    <h2>Around the device</h2>
+    <label class="row"><span>SD card</span><input type="checkbox" class="switch" id="card" checked></label>
+    <label class="row"><span>Wi-Fi in range</span><input type="checkbox" class="switch" id="wifi" checked></label>
+    <label class="row"><span>Weather</span><select id="weather">
+      <option value="0">Clear</option><option value="2" selected>Some clouds</option><option value="45">Fog</option><option value="63">Rain</option><option value="73">Snow</option><option value="95">Thunderstorm</option>
+    </select></label>
+    <label class="row"><span>Temperature</span><output id="temperature-text"></output><input type="range" id="temperature" min="-20" max="45" value="24"></label>
+    <label class="row"><span>Load of the Raspberry Pi</span><output id="load-text"></output><input type="range" id="load" min="0" max="100" value="35"></label>
+    <div class="actions">
+      <label class="pill">Add a photo or text<input type="file" id="file" accept=".jpg,.jpeg,.txt,.md,.csv,.json,image/jpeg,text/plain" hidden></label>
+      <button type="button" class="pill" id="restart">Restart</button>
+    </div>
+    <p id="message" role="status"></p>
+    <details><summary>Serial monitor</summary><pre id="log"></pre></details>
+  </form>
+</section>
+</main>
+<script type="module" src="page.js"></script>
+</body>
+</html>
